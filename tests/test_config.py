@@ -30,6 +30,24 @@ def test_config_cli_precedence_and_per_instance_override(tmp_path):
     assert override.env == "prod"
 
 
+@pytest.mark.parametrize("days", [1, 30, 60, 90])
+def test_telemetry_lookback_config_and_override_accept_supported_windows(tmp_path, days):
+    path = tmp_path / "assessment.yaml"
+    path.write_text(f"telemetry:\n  lookback_days: {days}\n")
+    assert load_config(path, [ID], [], [], None, None, None).telemetry.lookback_days == days
+    assert load_config(None, [ID], [], [], None, None, days).telemetry.lookback_days == days
+
+
+@pytest.mark.parametrize("days", [0, 91])
+def test_telemetry_lookback_rejects_out_of_range_config_and_override(tmp_path, days):
+    path = tmp_path / "assessment.yaml"
+    path.write_text(f"telemetry:\n  lookback_days: {days}\n")
+    with pytest.raises(ValidationError, match="lookback_days"):
+        load_config(path, [ID], [], [], None, None, None)
+    with pytest.raises(ValidationError, match="lookback_days"):
+        load_config(None, [ID], [], [], None, None, days)
+
+
 def test_cli_subscription_can_complete_configured_group_scope(tmp_path):
     path = tmp_path / "assessment.yaml"
     path.write_text("targets:\n  resource_groups: [example]\n")

@@ -849,7 +849,9 @@ def log_response(**changes):
 
 
 @pytest.mark.parametrize("table", ["ApiManagementGatewayLogs", "AzureDiagnostics"])
-def test_opt_in_logs_are_scoped_aggregated_and_anonymized(adjacent_snapshot, table):
+@pytest.mark.parametrize("days", [30, 60, 90])
+def test_opt_in_logs_are_scoped_aggregated_and_anonymized(adjacent_snapshot, table, days):
+    adjacent_snapshot.telemetry_start = adjacent_snapshot.telemetry_end - timedelta(days=days)
     instance = adjacent_snapshot.instances[0]
     instance.governance.diagnostics_status = "complete"
     _, _, workspace = linked_ids(instance)
@@ -862,6 +864,11 @@ def test_opt_in_logs_are_scoped_aggregated_and_anonymized(adjacent_snapshot, tab
             return httpx.Response(200, json={"properties": {"customerId": WORKSPACE_GUID}})
         assert request.url.host == "api.loganalytics.azure.com"
         query = request.url.params["query"]
+        start = adjacent_snapshot.telemetry_start.isoformat().replace("+00:00", "Z")
+        end = adjacent_snapshot.telemetry_end.isoformat().replace("+00:00", "Z")
+        assert request.url.params["timespan"] == f"{start}/{end}"
+        assert f"TimeGenerated >= datetime({start})" in query
+        assert f"TimeGenerated < datetime({end})" in query
         assert f'where _ResourceId =~ "{instance.resource_id}"' in query
         assert "summarize requests=count()" in query
         assert "backend_p95_ms=percentile(" in query
@@ -883,7 +890,7 @@ def test_opt_in_logs_are_scoped_aggregated_and_anonymized(adjacent_snapshot, tab
             adjacent_snapshot.telemetry_start,
             adjacent_snapshot.telemetry_end,
             warnings,
-            Telemetry(),
+            Telemetry(lookback_days=days),
             enabled=True,
         )
 

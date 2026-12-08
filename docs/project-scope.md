@@ -89,7 +89,7 @@ The CLI supports both decoupled pipeline stages and a single-command workflow:
 
 ### 5.2 Adjacent Azure Signal Collectors
 - **Networking (`networking_vnet_nsg`):** Inspects linked VNet subnet, NSG security rules (validating mandatory APIM management/load-balancer ports and checking for overly permissive `0.0.0.0/0` inbound gateway exposure), Private Endpoints, and Public IP DDoS protection state.
-- **Telemetry — Azure Monitor Metrics (`azure_monitor_metrics`):** Queries configurable lookback window (default `30d` in Iteration 8; configurable `1..30d`) for `Capacity` (Classic tiers), `CpuPercent_Gateway` & `MemoryPercent_Gateway` (v2 tiers), `Requests` (overall and split by `GatewayResponseCodeCategory` and `ApiId`), `Duration`, `BackendDuration` (split by `ApiId`), and `NetworkConnectivity`.
+- **Telemetry — Azure Monitor Metrics (`azure_monitor_metrics`):** Queries configurable lookback window (default `30d` in Iteration 8; configurable `1..90d`, shared with optional Log Analytics queries) for `Capacity` (Classic tiers), `CpuPercent_Gateway` & `MemoryPercent_Gateway` (v2 tiers), `Requests` (overall and split by `GatewayResponseCodeCategory` and `ApiId`), `Duration`, `BackendDuration` (split by `ApiId`), and `NetworkConnectivity`. The requested window does not guarantee data availability; retain observed coverage and collection gaps.
 - **Telemetry — Optional Log Analytics KQL Module (`log_analytics_kql`):** When enabled and linked to a Log Analytics Workspace, executes read-only KQL queries against `ApiManagementGatewayLogs` / `AzureDiagnostics` to surface runtime evidence:
   - Actual client TLS 1.0 / 1.1 traffic volume
   - Top 5xx failing APIs / backends and timeout hotspots

@@ -192,6 +192,65 @@ def test_collection_projects_safe_metadata_and_queries_only_gets():
     assert snapshot.telemetry_end - snapshot.telemetry_start == timedelta(days=30)
 
 
+@pytest.mark.parametrize(("available_days", "outcome"), [(30, "unknown"), (90, "pass")])
+def test_ninety_day_utilization_requires_the_whole_requested_history(available_days, outcome):
+    def handler(request):
+        if not request.url.path.endswith("/metrics"):
+            return httpx.Response(200, json=service())
+        name = request.url.params["metricnames"]
+        start, end = (
+            datetime.fromisoformat(value) for value in request.url.params["timespan"].split("/")
+        )
+        assert end - start == timedelta(days=90)
+        assert request.url.params["interval"] == "PT1H"
+        return httpx.Response(
+            200,
+            json={
+                "value": [
+                    {
+                        "name": {"value": name},
+                        "unit": metric_unit(name),
+                        "timeseries": [
+                            {
+                                "metadatavalues": metric_metadata(request),
+                                "data": [
+                                    {
+                                        "timeStamp": (end - timedelta(hours=hour + 1)).isoformat(),
+                                        "average": 30,
+                                        "maximum": 50,
+                                    }
+                                    for hour in range(available_days * 24)
+                                ],
+                            }
+                        ]
+                        if name == "Capacity"
+                        else [],
+                    }
+                ]
+            },
+        )
+
+    snapshot = exercise(
+        handler,
+        AssessmentConfig.model_validate(
+            {"targets": {"instances": [{"resource_id": ID}]}, "telemetry": {"lookback_days": 90}}
+        ),
+    )
+    capacity = next(series for series in snapshot.instances[0].metrics if series.name == "Capacity")
+    assert len(capacity.points) == available_days * 24
+    assert capacity.points[0].timestamp == snapshot.telemetry_end - timedelta(days=available_days)
+    assert any(
+        warning.code == "PARTIAL_METRIC_DATA" for warning in snapshot.collection_warnings
+    ) == (available_days < 90)
+    results = [
+        finding
+        for finding in analyze(snapshot).findings
+        if finding.rule.id in {"APIM-COST-001", "APIM-PERF-001"}
+    ]
+    assert len(results) == 2
+    assert {finding.result.outcome for finding in results} == {outcome}
+
+
 def test_v2_does_not_query_zero_returning_classic_metric():
     names = []
 

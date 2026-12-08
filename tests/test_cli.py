@@ -1,3 +1,4 @@
+from datetime import datetime
 from pathlib import Path
 from unittest.mock import AsyncMock
 
@@ -121,7 +122,13 @@ def test_assess_runs_real_mocked_collection_and_same_offline_stages(
     assert (directory / "apim-assessment-report.html").exists()
 
 
-def test_dimensional_classic_v2_assess_and_offline_replay(tmp_path, monkeypatch, snapshot):
+@pytest.mark.parametrize(
+    ("config_days", "cli_days", "expected_days"),
+    [(None, None, 30), (60, None, 60), (60, 90, 90)],
+)
+def test_dimensional_classic_v2_assess_and_offline_replay(
+    tmp_path, monkeypatch, snapshot, config_days, cli_days, expected_days
+):
     identifiers = [instance.resource_id for instance in snapshot.instances[:2]]
     requests = []
 
@@ -129,6 +136,11 @@ def test_dimensional_classic_v2_assess_and_offline_replay(tmp_path, monkeypatch,
         requests.append(request)
         assert request.method == "GET"
         if request.url.path.endswith("/metrics"):
+            start_time, end_time = (
+                datetime.fromisoformat(value) for value in request.url.params["timespan"].split("/")
+            )
+            assert (end_time - start_time).days == expected_days
+            assert request.url.params["interval"] == "PT1H"
             name = request.url.params["metricnames"]
             if name == "MemoryPercent_Gateway":
                 return httpx.Response(403, json={"error": {"message": "PRIVATE_METRIC_SENTINEL"}})
@@ -207,7 +219,10 @@ def test_dimensional_classic_v2_assess_and_offline_replay(tmp_path, monkeypatch,
     monkeypatch.setattr("apim_assess.cli.collect", mocked_collection)
     monkeypatch.setattr("apim_assess.collector.apim_core.DefaultAzureCredential", forbidden)
     config = tmp_path / "settings.yaml"
-    config.write_text("modules:\n  networking: false\n  defender_policy: false\n")
+    config.write_text(
+        "modules:\n  networking: false\n  defender_policy: false\n"
+        + (f"telemetry:\n  lookback_days: {config_days}\n" if config_days is not None else "")
+    )
     directory = tmp_path / "composed"
     result = RUNNER.invoke(
         app,
@@ -221,11 +236,12 @@ def test_dimensional_classic_v2_assess_and_offline_replay(tmp_path, monkeypatch,
             str(config),
             "--output-dir",
             str(directory),
+            *(["--lookback-days", str(cli_days)] if cli_days is not None else []),
         ],
     )
     assert result.exit_code == 0, result.output
     saved = Snapshot.model_validate_json((directory / "snapshot.json").read_text())
-    assert (saved.telemetry_end - saved.telemetry_start).days == 30
+    assert (saved.telemetry_end - saved.telemetry_start).days == expected_days
     assert {instance.resource_id: instance.sku.name for instance in saved.instances} == {
         identifiers[0]: "Premium",
         identifiers[1]: "StandardV2",
@@ -236,6 +252,13 @@ def test_dimensional_classic_v2_assess_and_offline_replay(tmp_path, monkeypatch,
     )
     assert any(warning.code == "HTTP_403" for warning in saved.collection_warnings)
     assert any(warning.code == "PARTIAL_METRIC_DATA" for warning in saved.collection_warnings)
+    assessment = PortfolioAssessment.model_validate_json((directory / "findings.json").read_text())
+    assert {
+        finding.result.outcome
+        for finding in assessment.findings
+        if finding.resource_id == identifiers[0]
+        and finding.rule.id in {"APIM-PERF-001", "APIM-COST-001"}
+    } == {"unknown"}
     assert "PRIVATE_METRIC_SENTINEL" not in (directory / "snapshot.json").read_text()
     request_count = len(requests)
     replay = tmp_path / "findings.json"
@@ -266,9 +289,48 @@ def test_dimensional_classic_v2_assess_and_offline_replay(tmp_path, monkeypatch,
     )
     assert result.exit_code == 0, result.output
     assert report.read_bytes() == (directory / "apim-assessment-report.html").read_bytes()
-    assert "30-Day Telemetry &amp; Trends" in report.read_text()
+    assert f"{expected_days}-Day Telemetry &amp; Trends" in report.read_text()
+    assert "Requested telemetry window (UTC):" in report.read_text()
+    assert "Not collected" in report.read_text()
+    assert "(partial / gap)" in report.read_text()
     assert report.read_text().count('data-trend="latency"') == 3
     assert len(requests) == request_count
+
+
+@pytest.mark.parametrize("days", [60, 90])
+def test_collect_cli_accepts_longer_windows(snapshot, tmp_path, monkeypatch, days):
+    async def mocked_collection(config):
+        assert config.telemetry.lookback_days == days
+        return snapshot
+
+    monkeypatch.setattr("apim_assess.cli.collect", mocked_collection)
+    output = tmp_path / "snapshot.json"
+    result = RUNNER.invoke(
+        app,
+        [
+            "collect",
+            "--resource-id",
+            snapshot.instances[0].resource_id,
+            "--lookback-days",
+            str(days),
+            "--output",
+            str(output),
+        ],
+    )
+    assert result.exit_code == 0, result.output
+    assert output.exists()
+
+
+@pytest.mark.parametrize("command", ["collect", "assess"])
+@pytest.mark.parametrize("days", [0, 91])
+def test_collection_cli_rejects_out_of_range_lookback_before_collection(monkeypatch, command, days):
+    async def forbidden(config):
+        raise AssertionError("Invalid lookback must not start collection")
+
+    monkeypatch.setattr("apim_assess.cli.collect", forbidden)
+    result = RUNNER.invoke(app, [command, "--lookback-days", str(days)])
+    assert result.exit_code == 2, result.output
+    assert "Invalid value" in result.output and "lookback-days" in result.output
 
 
 def test_no_readable_instance_saves_warning_snapshot_and_stops(snapshot, tmp_path, monkeypatch):
