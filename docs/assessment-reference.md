@@ -265,23 +265,32 @@ All IDs above have the `APIM-` prefix. Defaults such as 100 KiB payloads,
 50% sampling and two scale units are assessment review heuristics, not
 universal Azure limits or mandatory architecture prescriptions.
 
-`APIM-SEC-015` distinguishes literal credential evidence from runtime references
-in C# policy expressions. Recognized `context` lookups and `{{named-value}}`
-references are not themselves inline credentials. Literal credentials,
-including hardcoded fallback values and literal/runtime concatenations, still
-fail. Unresolved credential expressions (for example, arbitrary method calls
-or string interpolation) produce an `unknown` review gap, not a confirmed leak
-or a pass. Evidence includes source, section, element, line and detection reason,
-never the credential or expression body. `L26` means line 26 in the overall
+`APIM-SEC-015` uses Tree-sitter C# syntax extraction and local `detect-secrets`
+string detectors, not regex searches across raw C# expressions. Runtime
+lookups, named-value references, generated Basic authorization, and interpolated
+Bearer forwarding are not themselves inline credentials. Structurally identified
+literal credentials, including hardcoded fallbacks and literal/runtime
+concatenations, still fail. Provider-format signatures for Azure Storage,
+GitHub, GitLab, JWT, OpenAI, private keys, Slack, and Stripe also fail, but do
+not prove the value is a live credential. Weak keyword, entropy, or generic
+authorization candidates produce `unknown` for review rather than confirmed
+exposure. So do malformed expressions, ambiguous literal computations, and
+inspection-limit gaps. Parseable runtime-only calls do not generate a review
+gap merely because their implementation is unknown.
+
+Scanning is local: no network verification, baselines, or scanner logging of
+candidate values. Evidence includes source, section, element, line and detection
+reason, never the credential or expression body. `L26` means line 26 in the overall
 collected policy XML document, not line 26 within a `set-body` expression.
 Locations explicitly label this as the element's opening-tag line (or the
 comment's starting line), not the exact matching token's line. Keep the
 `inbound`/`outbound` section in view when locating repeated elements.
 Named-value references retain their boundaries during pattern detection so
 adjacent form/query parameters cannot be mistaken for literal secret values.
-This is a bounded scan, not C# execution
-or data-flow proof; a clean runtime reference does not establish safe upstream
-credential storage. Rotate only confirmed exposed credentials.
+This is a bounded scan (20,000 syntax nodes and 32 dependency/constant-folding
+levels), not C# execution or full data-flow proof; a clean runtime reference does
+not establish safe upstream credential storage. Rotate only confirmed exposed
+credentials.
 
 Recollect to apply improved detection to live policies: saved snapshots retain
 the original scan metadata because raw expressions and secrets were scrubbed.

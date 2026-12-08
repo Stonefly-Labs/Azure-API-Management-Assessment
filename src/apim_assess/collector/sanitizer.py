@@ -2,13 +2,18 @@ from __future__ import annotations
 
 import hashlib
 import re
-from typing import Any, Literal
+from typing import Any
 from urllib.parse import parse_qsl, urlsplit
 from xml.etree import ElementTree as ET
 
 from defusedxml.common import DefusedXmlException
 from defusedxml.ElementTree import DefusedXMLParser
 
+from apim_assess.collector.secret_scanner import (
+    NAMED_VALUE_TOKEN,
+    SENSITIVE_VARIABLE_NAME,
+    scan_secret,
+)
 from apim_assess.models.policy import PolicyDocument
 
 REDACTED = "<REDACTED_SECRET>"
@@ -163,196 +168,11 @@ SENSITIVE_QUERY_PARAMS = {
     "password",
     "secret",
 }
-SENSITIVE_VARIABLE_NAME = re.compile(
-    r"(?:secret|password|passwd|pwd|api[-_]?key|access[-_]?key|connection[-_]?string)",
-    re.IGNORECASE,
-)
-NAMED_VALUE_TOKEN = re.compile(r"\{\{\s*([^{}\s]+?)\s*\}\}")
 LITERAL_URL_PATTERN = re.compile(r"(?i)https?://(?![\s\"')}]*\{\{)[a-z0-9.-]+")
-EXPRESSION_TOKEN = re.compile(
-    r'(?P<string>@"(?:[^"]|"")*"|"(?:[^"\\]|\\.)*")'
-    r"|(?P<comment>//[^\r\n]*|/\*[\s\S]*?\*/)"
-    r"|(?P<char>'(?:[^'\\]|\\.)')"
-)
-LITERAL_TOKEN = r"\x00[0-9]+\x00"
-CONTEXT_LOOKUP_PATTERN = re.compile(
-    r"context\.(?:Variables|Request\.Headers|Response\.Headers|Request\.Url\.Query|"
-    r"Request\.OriginalUrl\.Query|Request\.MatchedParameters)\s*"
-    rf"(?:\[\s*{LITERAL_TOKEN}\s*\]|\.GetValueOrDefault(?:<string>)?\(\s*"
-    rf"{LITERAL_TOKEN}\s*(?:,\s*(?P<default>{LITERAL_TOKEN})\s*)?\))"
-)
-SENSITIVE_ASSIGNMENT = re.compile(r"\b([A-Za-z_][A-Za-z0-9_]*)\s*=(?!=)\s*([^;{}]+)")
-SecretReason = Literal[
-    "literal credential value", "credential pattern", "unresolved credential expression"
-]
-REVIEW_EXPRESSION: SecretReason = "unresolved credential expression"
-SECRET_PATTERN = re.compile(
-    r"(?i)((?<![A-Za-z0-9_-])bearer\s+(?!\{\{)[^\s\"'<>]+|"
-    r"(?<![A-Za-z0-9_-])basic\s+(?!\{\{)(?![A-Za-z0-9_-]+=[\"\'])[A-Za-z0-9+/=]{8,}|"
-    r"(?:password|pwd|api[-_]?key|accountkey|sharedaccesskey|sharedaccesssignature|"
-    r"instrumentationkey|client[-_]?secret|access[-_]?token)\s*[=:]\s*(?!\{\{)[^\s\"'<>]+|"
-    r"[?&](?:sig|api[-_]?key|x-api-key|code|client_secret|access_token)=(?!\{\{)[^&\s\"'<>]+|"
-    r"eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+|"
-    r"\b(?:sk-[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9]{20,}|xox[baprs]-[A-Za-z0-9-]{10,})\b)"
-)
 
 
 def has_literal_url(value: str) -> bool:
     return bool(LITERAL_URL_PATTERN.search(value))
-
-
-def _credential_pattern(value: str) -> bool:
-    # Joining spans across a named value can misread the next form parameter as its value.
-    if any(SECRET_PATTERN.search(span) for span in NAMED_VALUE_TOKEN.split(value)[::2]):
-        return True
-    if value.startswith(("https://", "http://")):
-        try:
-            parsed = urlsplit(value)
-            return bool(
-                parsed.username
-                or parsed.password
-                or any(
-                    key.casefold() in SENSITIVE_QUERY_PARAMS
-                    and NAMED_VALUE_TOKEN.sub("", val).strip()
-                    for key, val in parse_qsl(
-                        parsed.query, keep_blank_values=True, max_num_fields=1000
-                    )
-                )
-            )
-        except ValueError:
-            return False
-    return False
-
-
-def _is_hardcoded_secret_value(raw: str) -> bool:
-    stripped = raw.strip()
-    if not stripped or stripped in {
-        REDACTED,
-        DYNAMIC,
-        REFERENCE,
-        LITERAL_URL,
-        LITERAL_ORIGIN,
-        COGNITIVE_AUDIENCE,
-    }:
-        return False
-    without_nv = NAMED_VALUE_TOKEN.sub("", stripped).strip()
-    if not without_nv or without_nv.casefold() in {
-        "bearer",
-        "basic",
-        "digest",
-        "token",
-        "apikey",
-        "api-key",
-    }:
-        return False
-    if without_nv == ":":
-        return False
-    return True
-
-
-def _decode_expression_string(token: str) -> str | None:
-    if token.startswith('@"'):
-        return token[2:-1].replace('""', '"')
-    escapes = {
-        "'": "'",
-        '"': '"',
-        "\\": "\\",
-        "0": "\0",
-        "a": "\a",
-        "b": "\b",
-        "f": "\f",
-        "n": "\n",
-        "r": "\r",
-        "t": "\t",
-        "v": "\v",
-    }
-    valid = True
-
-    def decode(match: re.Match[str]) -> str:
-        nonlocal valid
-        value = match.group(1)
-        if value in escapes:
-            return escapes[value]
-        if value[0] in {"u", "U", "x"} and int(value[1:], 16) <= 0x10FFFF:
-            return chr(int(value[1:], 16))
-        valid = False
-        return ""
-
-    value = re.sub(r"\\(u[0-9a-fA-F]{4}|U[0-9a-fA-F]{8}|x[0-9a-fA-F]{1,4}|.)", decode, token[1:-1])
-    return value if valid else None
-
-
-def _expression_value_reason(code: str, literals: list[str]) -> SecretReason | None:
-    # Only recognize simple value construction; arbitrary C# calls need review, not execution.
-    code = re.sub(r"\(\s*(?:string|System\.String|object)\s*\)", "", code)
-    code = CONTEXT_LOOKUP_PATTERN.sub(
-        lambda match: "\x01" + (" + " + match["default"] if match["default"] else ""),
-        code,
-    )
-    code = re.sub(r"\bcontext(?:\.[A-Za-z_][A-Za-z0-9_]*)+\b", "\x01", code)
-    code = re.sub(r"\b(?:string|String|System\.String)\.Concat\s*\(", "(", code)
-    if not re.fullmatch(rf"(?:\s|\x01|{LITERAL_TOKEN}|[()+?,])*", code):
-        return REVIEW_EXPRESSION
-    values = [literals[int(match.group()[1:-1])] for match in re.finditer(LITERAL_TOKEN, code)]
-    return (
-        "literal credential value"
-        if any(_is_hardcoded_secret_value(value) for value in values)
-        else None
-    )
-
-
-def _secret_reason(raw: str, *, sensitive: bool = False) -> SecretReason | None:
-    stripped = raw.strip()
-    if not stripped.startswith(("@(", "@{")):
-        if sensitive and _is_hardcoded_secret_value(raw):
-            return "literal credential value"
-        return "credential pattern" if _credential_pattern(stripped) else None
-
-    literals: list[str] = []
-    review = False
-    pattern = False
-    expression = stripped[2:-1]
-
-    def tokenize(match: re.Match[str]) -> str:
-        nonlocal review, pattern
-        if match["comment"] is not None:
-            pattern |= _credential_pattern(match.group())
-            # XML attribute normalization can erase newlines terminating C# line comments.
-            review |= match.group().startswith("//")
-            return " "
-        if match["char"] is not None:
-            return match.group()
-        interpolated = match.start() > 0 and expression[match.start() - 1] == "$"
-        value = None if interpolated else _decode_expression_string(match.group())
-        if value is None:
-            review = True
-            value = ""
-        pattern |= _credential_pattern(value)
-        literals.append(value)
-        return f"\0{len(literals) - 1}\0"
-
-    code = EXPRESSION_TOKEN.sub(tokenize, expression)
-    if pattern:
-        return "credential pattern"
-    # Interpolation and unrecognized quoting cannot be safely interpreted by this bounded scanner.
-    review |= any(char in code for char in ('"', "$", "\\"))
-    candidates = [
-        match[2]
-        for match in SENSITIVE_ASSIGNMENT.finditer(code)
-        if SENSITIVE_VARIABLE_NAME.search(match[1])
-    ]
-    if sensitive:
-        candidates.extend(
-            [code] if stripped.startswith("@(") else re.findall(r"\breturn\s+([^;]+);", code)
-        )
-        if not candidates:
-            review = True
-    for candidate in candidates:
-        reason = _expression_value_reason(candidate, literals)
-        if reason and reason != REVIEW_EXPRESSION:
-            return reason
-        review |= reason == REVIEW_EXPRESSION
-    return REVIEW_EXPRESSION if review else None
 
 
 class _LineTrackingBuilder(ET.TreeBuilder):
@@ -408,12 +228,12 @@ def _scan_policy(
         return f"{loc}:L{lineno}" if lineno is not None else loc
 
     def record(raw: str, loc: str, node: ET.Element, *, sensitive: bool = False) -> None:
-        reason = _secret_reason(raw, sensitive=sensitive)
-        if reason:
-            locations = review_locations if reason == REVIEW_EXPRESSION else secret_locations
+        signal = scan_secret(raw, sensitive=sensitive)
+        if signal:
+            locations = review_locations if signal.review else secret_locations
             lineno = lines.get(id(node))
             position = f"; policy document line {lineno}, opening tag" if lineno is not None else ""
-            locations.append(f"{_with_line(loc, node)} ({reason}{position})")
+            locations.append(f"{_with_line(loc, node)} ({signal.reason}{position})")
 
     def visit(node: ET.Element, section: str, parent_tag: str | None) -> None:
         current_section = (
@@ -511,10 +331,12 @@ def _scan_policy(
 
     visit(root, "fragment" if fragment else "", None)
     for text, lineno in comments:
-        if _credential_pattern(text):
-            secret_locations.append(
+        signal = scan_secret(text, comment=True)
+        if signal:
+            locations = review_locations if signal.review else secret_locations
+            locations.append(
                 f"xml/comment:L{lineno} "
-                f"(credential pattern; policy document line {lineno}, comment start)"
+                f"({signal.reason}; policy document line {lineno}, comment start)"
             )
     return (
         list(dict.fromkeys(secret_locations)),

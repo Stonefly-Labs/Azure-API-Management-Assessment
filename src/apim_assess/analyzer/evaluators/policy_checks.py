@@ -280,8 +280,9 @@ def inline_secrets(ctx: Context) -> Evaluation:
         observations,
         complete=inventory_complete(inventory) and ctx.complete("policyFragments"),
         summary=(
-            "Literal credentials or embedded credential patterns fail this bounded scan. "
-            "Unresolved credential expressions need review, not an assertion of exposure. "
+            "Structural literal credentials or provider-format patterns fail this local scan. "
+            "Weak suspicious literals and syntax or inspection gaps need review, "
+            "not an assertion of exposure. No credential verification is performed. "
             "Rotate only confirmed exposed credentials and review supported Key Vault storage. "
             "Runtime references and pattern-free documents do not prove upstream secret safety."
         ),

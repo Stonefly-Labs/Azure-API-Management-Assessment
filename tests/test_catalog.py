@@ -579,7 +579,7 @@ def test_secret_named_values_cross_reference_policy_and_fragment_usage(catalog_s
     assert f"referenced_by=apis/orders, {frag_key};" in plain_detail
 
 
-def test_structural_and_regex_secret_scanner_detects_inline_secrets_without_false_positives(
+def test_structural_and_library_secret_scanner_detects_inline_secrets_without_false_positives(
     catalog_snapshot,
 ):
     secret_pw = "SuperSecretBasicPass123!"
@@ -692,7 +692,7 @@ def test_signature_expression_reads_runtime_secrets_without_inline_credentials(c
         ('@(context.Request.Headers.GetValueOrDefault("x-api-key", ""))', "pass"),
         ('@(context.Variables.GetValueOrDefault<string>("apiKey", "{{vault-key}}"))', "pass"),
         ('@("Bearer " + (string)context.Variables["token"])', "pass"),
-        ('@{ var apiKey = "{{vault-key}}"; return apiKey; }', "unknown"),
+        ('@{ var apiKey = "{{vault-key}}"; return apiKey; }', "pass"),
         ('@("PRIVATE_SENTINEL")', "fail"),
         ('@(@"PRIVATE_SENTINEL")', "fail"),
         ('@("{{vault-key}}" + "PRIVATE_SENTINEL")', "fail"),
@@ -700,10 +700,21 @@ def test_signature_expression_reads_runtime_secrets_without_inline_credentials(c
         ('@(string.Concat("PRIVATE_SENTINEL", context.Subscription.Key))', "fail"),
         ('@(context.Request.Headers.GetValueOrDefault("x-api-key", "PRIVATE_SENTINEL"))', "fail"),
         ('@((string)context.Variables["key"] ?? "PRIVATE_SENTINEL")', "fail"),
-        ("@(GetCredential())", "unknown"),
-        ('@(DateTime.UtcNow.ToString("yyyyMMdd"))', "unknown"),
-        ('@($"Bearer {context.Subscription.Key}")', "unknown"),
-        ('@{ var value = "PRIVATE_SENTINEL"; return value; }', "unknown"),
+        ("@(GetCredential())", "pass"),
+        ('@(DateTime.UtcNow.ToString("yyyyMMdd"))', "pass"),
+        ('@($"Bearer {context.Subscription.Key}")', "pass"),
+        ('@{ var value = "PRIVATE_SENTINEL"; return value; }', "fail"),
+        ('@(ComputeCredential("PRIVATE_SENTINEL"))', "unknown"),
+        (
+            '@{ var value = "PRIVATE_SENTINEL"; '
+            'value = (string)context.Variables["runtime"]; return value; }',
+            "unknown",
+        ),
+        (
+            '@{ var value = (string)context.Variables["runtime"]; '
+            'value = "PRIVATE_SENTINEL"; return value; }',
+            "unknown",
+        ),
     ],
 )
 def test_sensitive_expression_literals_references_and_review(catalog_snapshot, expression, outcome):
@@ -717,7 +728,10 @@ def test_sensitive_expression_literals_references_and_review(catalog_snapshot, e
     assert "PRIVATE_SENTINEL" not in catalog_snapshot.model_dump_json()
     assert "PRIVATE_SENTINEL" not in assessment.model_dump_json()
     if outcome == "unknown":
-        assert any("unresolved credential expression" in ev.detail for ev in item.result.evidence)
+        assert any(
+            "literal in unresolved credential computation" in ev.detail
+            for ev in item.result.evidence
+        )
         document = catalog_snapshot.instances[0].inventory.policies[""]
         assert not document.has_inline_secret_pattern
 
@@ -728,9 +742,10 @@ def test_sensitive_expression_literals_references_and_review(catalog_snapshot, e
         '@{ var apiKey = "PRIVATE_SENTINEL"; return "done"; }',
         '@{ var password = @"PRIVATE_SENTINEL"; return "done"; }',
         '@{ var apiKey = "PRIVATE_SENTINEL" + context.Subscription.Key; return "done"; }',
-        '@("Bearer PRIVATE_SENTINEL")',
         '@("https://example.test/?key=PRIVATE_SENTINEL")',
         r'@("api\u004bey=PRIVATE_SENTINEL")',
+        '@("password=" + "PRIVATE_SENTINEL")',
+        r'@($"api\u004bey=PRIVATE_SENTINEL")',
     ],
 )
 def test_credential_literals_inside_non_sensitive_expressions_still_fail(
@@ -753,7 +768,8 @@ def test_expression_review_round_trips_and_renders_without_changing_legacy_diges
     assert digest(Snapshot.model_validate_json(legacy)) == digest(catalog_snapshot)
     put(
         catalog_snapshot,
-        inbound='<set-header name="Authorization"><value>@(GetCredential())</value></set-header>',
+        inbound='<set-header name="Authorization">'
+        '<value>@(ComputeCredential("PRIVATE_SENTINEL"))</value></set-header>',
     )
     snapshot = Snapshot.model_validate_json(catalog_snapshot.model_dump_json())
     assessment = analyze(snapshot)
@@ -762,7 +778,8 @@ def test_expression_review_round_trips_and_renders_without_changing_legacy_diges
     assert result.severity == "Critical"
     assert "inbound/set-header[name=authorization]:L1" in result.result.evidence[0].detail
     html = render(snapshot, assessment)
-    assert "unresolved credential expression" in html
+    assert "literal in unresolved credential computation" in html
+    assert "PRIVATE_SENTINEL" not in html
     assert digest(snapshot) != digest(Snapshot.model_validate_json(legacy))
 
 
@@ -777,12 +794,72 @@ def test_comment_and_fragment_scans_do_not_reintroduce_raw_expression_matches(ca
     assert finding(catalog_snapshot, "APIM-SEC-015").result.outcome == "pass"
     put(catalog_snapshot, inbound="<!-- apiKey=PRIVATE_SENTINEL -->")
     item = finding(catalog_snapshot, "APIM-SEC-015")
-    assert item.result.outcome == "fail"
+    assert item.result.outcome == "unknown"
     assert any(
-        "xml/comment:L1 (credential pattern; policy document line 1, comment start)" in ev.detail
+        "xml/comment:L1 (suspicious literal (detect-secrets KeywordDetector); "
+        "policy document line 1, comment start)" in ev.detail
         for ev in item.result.evidence
     )
     assert "PRIVATE_SENTINEL" not in catalog_snapshot.model_dump_json()
+
+
+def test_runtime_oauth_basic_auth_cache_and_interpolation_do_not_raise_secret_gaps(
+    catalog_snapshot,
+):
+    basic = """@{
+        var id = (string)context.Variables["partnerClientId"];
+        var secret = (string)context.Variables["partnerClientSecret"];
+        return "Basic " + System.Convert.ToBase64String(
+            System.Text.Encoding.ASCII.GetBytes(id + ":" + secret));
+    }"""
+    token = """@{
+        var r = (IResponse)context.Variables["tokenResponse"];
+        var j = r.Body.As<JObject>();
+        return (string)j["access_token"];
+    }"""
+    put(
+        catalog_snapshot,
+        inbound='<set-variable name="partnerClientSecret" value="{{vault-client-secret}}"/>'
+        "<!-- Build Basic auth for partner OAuth token endpoint -->"
+        f'<set-variable name="partnerBasicAuth" value="{escape(basic, quote=True)}"/>'
+        "<set-body>grant_type=client_credentials</set-body>"
+        f'<set-variable name="partnerAccessToken" value="{escape(token, quote=True)}"/>'
+        '<set-header name="Authorization"><value>'
+        '@($"Bearer {(string)context.Variables["partnerAccessToken"]}")</value></set-header>'
+        '<set-header name="transactionSrc"><value>'
+        '@($"APIM-{context.Deployment.Region}")</value></set-header>',
+    )
+    document = catalog_snapshot.instances[0].inventory.policies[""]
+    assert not document.inline_secret_locations
+    assert not document.inline_secret_review_locations
+    assert finding(catalog_snapshot, "APIM-SEC-015").result.outcome == "pass"
+
+
+@pytest.mark.parametrize(
+    ("body", "outcome"),
+    [
+        ("ghp_" + "Ab12" * 9, "fail"),
+        ("apiKey=PRIVATE_SENTINEL", "unknown"),
+        ("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/", "unknown"),
+        ('@("Bearer PRIVATE_SENTINEL")', "unknown"),
+        ('@(context.Variables["runtime"]', "unknown"),
+    ],
+)
+def test_library_evidence_confidence_survives_real_dispatch_and_redaction(
+    catalog_snapshot, body, outcome
+):
+    put(catalog_snapshot, inbound=f"<set-body>{escape(body)}</set-body>")
+    # Form parameters have structural credential context; the keyword-only case is a comment.
+    if body.startswith("apiKey="):
+        put(catalog_snapshot, inbound=f"<!-- {body} -->")
+    snapshot = Snapshot.model_validate_json(catalog_snapshot.model_dump_json())
+    assessment = analyze(snapshot)
+    item = next(item for item in assessment.findings if item.rule.id == "APIM-SEC-015")
+    assert item.result.outcome == outcome
+    assert item.severity == "Critical"
+    assert body not in snapshot.model_dump_json()
+    assert body not in assessment.model_dump_json()
+    assert body not in render(snapshot, assessment)
 
 
 @pytest.mark.parametrize(
