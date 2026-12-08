@@ -111,6 +111,23 @@ def test_six_rules_dispatch_with_positive_effective_evidence(policy_snapshot, ru
     assert outcomes(policy_snapshot)[rule_id] == "pass"
 
 
+def test_policy_evidence_retains_pass_and_fail_execution_contexts(policy_snapshot):
+    add(policy_snapshot, "apis/orders/operations/unprotected", "operation", method="GET")
+    put(
+        policy_snapshot,
+        "apis/orders/operations/unprotected",
+        inbound=RATE + CORS,
+        backend=BACKEND,
+        inherit=False,
+    )
+    result = next(
+        item for item in analyze(policy_snapshot).findings if item.rule.id == "APIM-SEC-017"
+    ).result
+    assert result.outcome == "fail"
+    assert {item.outcome for item in result.evidence} == {"pass", "fail"}
+    assert all(item.api_path == "apis/orders" for item in result.evidence)
+
+
 @pytest.mark.parametrize(
     ("rule_id", "inbound", "backend"),
     [

@@ -457,11 +457,16 @@ svg text { fill: var(--cp-text); font-size: 15px; }
           <p class="small mono">{{ finding.resource_id }}</p>
           {% if finding.waiver_justification is not none %}<p class="notice"><strong>Waived (excluded from scores):</strong> {{ finding.waiver_justification }}. Original outcome and evidence retained.</p>{% endif %}
           {% set patterns = evidence_patterns(finding.result.evidence) %}
-          <p class="small muted">{{ finding.result.evidence | length }} evidence items grouped into {{ patterns | length }} exact patterns. Expand a pattern for every source and affected item.</p>
-          {% for pattern in patterns %}<details class="evidence-pattern">
-            <summary><strong>{{ pattern["items"] | length }} items</strong> / <code>{{ pattern.detail }}</code></summary>
+          <div class="line"><button type="button" class="evidence-coverage" aria-pressed="false" aria-controls="evidence-{{ s }}-{{ g }}-{{ loop.index0 }}">Show all evidence (coverage)</button>
+            <p class="evidence-count small muted" role="status" aria-live="polite">{{ finding.result.evidence | length }} evidence items grouped into {{ patterns | length }} outcome/detail patterns.</p></div>
+          {% if patterns | selectattr("outcome", "none") | list %}<p class="small muted">Context has no individual outcome, including evidence from older findings. It stays visible, is not treated as a pass or failure, and is never classified from its text. Reanalyze the saved snapshot for supported observation outcomes.</p>{% endif %}
+          <p class="evidence-empty small muted" hidden>No observations match the selected outcomes. Show all evidence to review coverage.</p>
+          <div class="evidence-patterns" id="evidence-{{ s }}-{{ g }}-{{ loop.index0 }}">
+          {% for pattern in patterns %}<details class="evidence-pattern" data-evidence-outcome="{{ pattern.outcome or '' }}" data-evidence-count="{{ pattern["items"] | length }}"{% if pattern.outcome not in [none, "fail"] %} hidden{% endif %}>
+            <summary>{% if pattern.outcome %}{{ badge(pattern.outcome) }}{% else %}<span class="badge">Context</span>{% endif %} <strong>{{ pattern["items"] | length }} items</strong> / <code>{{ pattern.detail }}</code></summary>
             <ul>{% for evidence in pattern["items"] %}<li><strong>{{ evidence.source }}</strong>{% if evidence.api_path %} / <code>{{ evidence.api_path }}</code>{% endif %}</li>{% endfor %}</ul>
           </details>{% else %}<p class="small muted">No evidence items recorded. Read the result summary and collection coverage.</p>{% endfor %}
+          </div>
         </div>{% endfor %}
         <p class="small muted"><strong>Applies to:</strong> {{ group.rule.applicability }} / production default: {{ group.rule.severity }} / non-prod default: {{ group.rule.non_prod_severity }}. Saved severity overrides take precedence.</p>
         <ul class="small">{% for reference in group.rule.references %}<li><a href="{{ reference }}" rel="noreferrer">{{ reference }}</a></li>{% endfor %}</ul>
@@ -571,7 +576,7 @@ svg text { fill: var(--cp-text); font-size: 15px; }
         <p><strong>Severity.</strong> Instance classification and saved overrides determine assessed severity. Production/non-prod defaults are context, not a second assessment.</p>
         <p><strong>Scores.</strong> Severity-weighted passes divided by known pass/fail results only. Critical=5, High=4, Medium=3, Low=2, Advisory=1. Each rule contributes once per instance, not once per operation. Portfolio scores weight individual results, not instance averages.</p>
         <p><strong>Confidence.</strong> Known pass/fail results divided by all applicable, unwaived results. Waived and N/A results are excluded from both numerator and denominator. No applicable results means N/A, not 100%.</p>
-        <p><strong>Evidence.</strong> Identical detail strings are grouped; every source/API reference is retained. No inferred pass/fail from text tokens. Filters match the same instance result; summary chips still show all instances.</p>
+        <p><strong>Evidence.</strong> Identical outcome/detail pairs are grouped; every source/API reference is retained. Observation outcomes follow the selected filters. Show all evidence restores full coverage within a result; unclassified context remains visible. Waived results retain their original observations. No inferred pass/fail from text tokens. Filters match the same instance result; summary chips still show all instances.</p>
         <p><strong>Limits.</strong> Policy results assess configuration, not runtime enforcement. Conditional, unavailable and unsupported evidence stays unknown. The first effective CORS policy is used. Network configuration is not reachability proof. Raw callers, URLs, request/response bodies, headers and log rows are not saved.</p>
       </article>
       <article class="card"><h2>Assessment parameters</h2><dl class="kv">
@@ -619,6 +624,22 @@ svg text { fill: var(--cp-text); font-size: 15px; }
   let view = "overview";
   let presentation = false;
   const activeScope = () => scopes[Number(select.value)];
+  function filterEvidence(result, outcomes) {
+    const coverage = result.querySelector(".evidence-coverage");
+    const all = coverage.getAttribute("aria-pressed") === "true";
+    const waived = result.dataset.outcome === "waived" && outcomes.includes("waived");
+    const patterns = [...result.querySelectorAll(".evidence-pattern")];
+    let total = 0, shown = 0, groups = 0;
+    patterns.forEach(pattern => {
+      const count = Number(pattern.dataset.evidenceCount);
+      total += count;
+      pattern.hidden = !(all || waived || !pattern.dataset.evidenceOutcome || outcomes.includes(pattern.dataset.evidenceOutcome));
+      if (!pattern.hidden) { shown += count; groups++; }
+    });
+    result.querySelector(".evidence-count").textContent = `${shown} of ${total} evidence items / ${groups} of ${patterns.length} groups shown. Full evidence is retained.`;
+    result.querySelector(".evidence-empty").hidden = shown !== 0 || total === 0;
+    coverage.textContent = all ? "Follow outcome filters" : "Show all evidence (coverage)";
+  }
   function filter(scope) {
     const search = scope.querySelector(".filter-search").value.trim().toLowerCase();
     const pillar = scope.querySelector(".filter-pillar").value;
@@ -632,12 +653,17 @@ svg text { fill: var(--cp-text); font-size: 15px; }
       const common = !pillar || finding.dataset.pillar === pillar;
       const mapped = !control || finding.dataset.controls.split(" ").includes(control);
       const ruleText = finding.querySelector("summary strong").textContent + finding.dataset.rule + finding.dataset.controls + finding.querySelector(".explanation").textContent;
-      const matching = [...finding.querySelectorAll(".instance-result")].filter(result =>
+      const results = [...finding.querySelectorAll(".instance-result")];
+      results.forEach(result => filterEvidence(result, outcomes));
+      const matching = results.filter(result =>
         outcomes.includes(result.dataset.outcome) &&
         (!severity || result.dataset.severity === severity) &&
         (!api || result.dataset.apis.split("\n").includes(api)) &&
         (!search || ruleText.toLowerCase().includes(search) || result.textContent.toLowerCase().includes(search))
       );
+      finding.querySelectorAll("[data-instance]").forEach(tab => {
+        tab.hidden = !matching.some(result => result.id === tab.getAttribute("aria-controls"));
+      });
       finding.hidden = !(common && mapped && matching.length);
       if (!finding.hidden) {
         visible++;
@@ -689,6 +715,7 @@ svg text { fill: var(--cp-text); font-size: 15px; }
   }
   function preset(scope, key) {
     scope.querySelectorAll(".filters input, .filters select").forEach(input => { input.value = ""; });
+    scope.querySelectorAll(".evidence-coverage").forEach(button => { button.setAttribute("aria-pressed", "false"); });
     const selected = key === "gaps" ? ["unknown", "unsupported"] : key === "all" ? [...scope.querySelectorAll("[data-outcome][aria-pressed]")].map(b => b.dataset.outcome) : [key];
     scope.querySelectorAll(".outcome-toggles button").forEach(button => {
       button.setAttribute("aria-pressed", String(selected.includes(button.dataset.outcome)));
@@ -736,6 +763,10 @@ svg text { fill: var(--cp-text); font-size: 15px; }
       return;
     }
     if (button.dataset.instance !== undefined) { activateInstance(button); return; }
+    if (button.classList.contains("evidence-coverage")) {
+      button.setAttribute("aria-pressed", String(button.getAttribute("aria-pressed") !== "true"));
+      filter(scope); return;
+    }
     if (button.dataset.outcome) { button.setAttribute("aria-pressed", String(button.getAttribute("aria-pressed") !== "true")); filter(scope); return; }
     if (button.classList.contains("reset-filters")) { preset(scope, "fail"); filter(scope); return; }
     if (button.id === "theme") document.documentElement.dataset.theme = document.documentElement.dataset.theme === "dark" ? "light" : "dark";
@@ -757,7 +788,7 @@ svg text { fill: var(--cp-text); font-size: 15px; }
     const tab = event.target.closest("[role='tab']");
     if (tab && ["ArrowRight", "ArrowLeft", "Home", "End"].includes(event.key)) {
       event.preventDefault();
-      const siblings = [...tab.closest("[role='tablist']").querySelectorAll("[role='tab']")];
+      const siblings = [...tab.closest("[role='tablist']").querySelectorAll("[role='tab']:not([hidden])")];
       let index = siblings.indexOf(tab);
       index = event.key === "Home" ? 0 : event.key === "End" ? siblings.length - 1 : (index + (event.key === "ArrowRight" ? 1 : -1) + siblings.length) % siblings.length;
       siblings[index].click(); siblings[index].focus(); return;

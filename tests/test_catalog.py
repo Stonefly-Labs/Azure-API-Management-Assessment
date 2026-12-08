@@ -686,6 +686,27 @@ def test_signature_expression_reads_runtime_secrets_without_inline_credentials(c
     assert "do not prove upstream secret safety" in result.summary
 
 
+def test_inline_secret_evidence_classifies_each_policy_without_changing_rule_outcome(
+    catalog_snapshot,
+):
+    put(catalog_snapshot, "apis/orders", inbound='<authentication-basic password="SYNTHETIC"/>')
+    put(
+        catalog_snapshot,
+        "apis/orders/operations/get",
+        inbound='<set-variable name="apiKey" value="@(ComputeCredential(&quot;seed&quot;))"/>',
+    )
+    result = finding(catalog_snapshot, "APIM-SEC-015").result
+    assert result.outcome == "fail"
+    assert [item.outcome for item in result.evidence] == ["pass", "fail", "unknown"]
+    assert [
+        item.outcome for item in type(result).model_validate_json(result.model_dump_json()).evidence
+    ] == [
+        "pass",
+        "fail",
+        "unknown",
+    ]
+
+
 @pytest.mark.parametrize(
     ("expression", "outcome"),
     [

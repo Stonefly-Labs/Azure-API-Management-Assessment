@@ -1,12 +1,16 @@
+import os
+import shutil
+import subprocess
 from datetime import timedelta, timezone
 from html.parser import HTMLParser
+from pathlib import Path
 
 import pytest
 
 from apim_assess.analyzer.engine import analyze
 from apim_assess.artifacts import digest
 from apim_assess.models.adjacent import LogAggregate, LogAnalytics, LogLatency, WorkspaceLogs
-from apim_assess.models.findings import Evidence, Thresholds
+from apim_assess.models.findings import Evidence, RuleSettings, Thresholds, Waiver
 from apim_assess.models.policy import PolicyCoverage
 from apim_assess.models.snapshot import MetricPoint, MetricSeries
 from apim_assess.reporting.generator import (
@@ -197,6 +201,111 @@ def test_evidence_patterns_preserve_all_sources_paths_and_escaping(snapshot):
     assert "source-404" in html and "apis/orders/operations/404" in html
     assert '<script>alert("pattern")</script>' not in html
     assert "&lt;script&gt;" in html
+
+
+def test_evidence_grouping_uses_explicit_outcomes_and_preserves_legacy_context():
+    legacy = {"source": "legacy", "detail": "has_inline_secret_pattern=False", "api_path": None}
+    context = Evidence.model_validate(legacy)
+    evidence = [
+        Evidence(source="clean", detail="identical detail", outcome="pass"),
+        Evidence(source="flagged", detail="identical detail", outcome="fail"),
+        context,
+        Evidence(source="unavailable", detail="missing", outcome="unknown"),
+    ]
+    patterns = evidence_patterns(evidence)
+    assert [pattern["outcome"] for pattern in patterns] == ["fail", "unknown", "pass", None]
+    assert [item.source for pattern in patterns for item in pattern["items"]] == [
+        "flagged",
+        "unavailable",
+        "clean",
+        "legacy",
+    ]
+    assert Evidence.model_validate_json(evidence[0].model_dump_json()).outcome == "pass"
+
+
+def test_evidence_outcome_filters_in_a_real_browser(snapshot, tmp_path):
+    browser = next(
+        (
+            candidate
+            for candidate in (
+                shutil.which("google-chrome"),
+                shutil.which("chromium"),
+                shutil.which("chromium-browser"),
+                r"C:\Program Files\Google\Chrome\Application\chrome.exe",
+                r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
+            )
+            if candidate and Path(candidate).is_file()
+        ),
+        None,
+    )
+    if browser is None:
+        pytest.skip("A local Chrome/Chromium/Edge executable is required for browser checks")
+    target_rule = "APIM-REL-001"
+    assessment = analyze(
+        snapshot,
+        RuleSettings(
+            waivers=[
+                Waiver(
+                    rule_id=target_rule,
+                    resource_id=snapshot.instances[2].resource_id,
+                    justification="Synthetic browser test waiver",
+                )
+            ]
+        ),
+    )
+    target = next(
+        row
+        for row in assessment.findings
+        if row.rule.id == target_rule and row.result.outcome == "fail"
+    )
+    target.result.evidence = [
+        Evidence(source="BROWSER_FAIL", detail="identical detail", outcome="fail"),
+        *(
+            Evidence(source=f"BROWSER_PASS_{index}", detail="identical detail", outcome="pass")
+            for index in range(106)
+        ),
+        Evidence(source="BROWSER_UNKNOWN", detail="unavailable", outcome="unknown"),
+        Evidence(source="BROWSER_CONTEXT", detail="has_inline_secret_pattern=False"),
+    ]
+    waived = next(
+        row
+        for row in assessment.findings
+        if row.rule.id == target_rule and row.waiver_justification is not None
+    )
+    waived.result.evidence = [
+        Evidence(
+            source="BROWSER_WAIVED",
+            detail="Original observation retained under a rule waiver",
+            outcome=waived.result.outcome,
+        )
+    ]
+    original = assessment.model_dump_json()
+    harness = (Path(__file__).parent / "fixtures" / "report_filters.js").read_text(encoding="utf-8")
+    html = render(snapshot, assessment).replace("</body>", f"<script>{harness}</script></body>")
+    page = tmp_path / "evidence-filters.html"
+    page.write_text(html, encoding="utf-8")
+    command = [
+        browser,
+        "--headless=new",
+        "--disable-gpu",
+        "--disable-background-networking",
+        "--disable-component-update",
+        "--disable-extensions",
+        "--disable-sync",
+        "--no-first-run",
+        "--no-default-browser-check",
+        f"--user-data-dir={tmp_path / 'browser-profile'}",
+        "--dump-dom",
+        "--virtual-time-budget=3000",
+        page.as_uri(),
+    ]
+    if hasattr(os, "geteuid") and os.geteuid() == 0:
+        command.insert(1, "--no-sandbox")
+    completed = subprocess.run(
+        command, capture_output=True, encoding="utf-8", timeout=60, check=True
+    )
+    assert 'data-filter-tests="passed"' in completed.stdout, completed.stdout[:1500]
+    assert assessment.model_dump_json() == original
 
 
 def test_policy_api_rollups_preserve_distinct_product_and_operation_contexts():

@@ -31,6 +31,7 @@ class Evidence(Model):
     source: str
     detail: str
     api_path: str | None = None
+    outcome: Outcome | None = None
 
 
 class Evaluation(Model):

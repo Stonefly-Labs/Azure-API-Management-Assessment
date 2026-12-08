@@ -307,6 +307,18 @@ when needed.
 The Findings view combines text search with pillar, severity, MCSB, affected API
 and outcome filters. Scope selection switches portfolio/instance views;
 evidence/remediation drawers and policy/MCSB tabs remain entirely offline.
+Outcome filters also apply to individually classified evidence within each
+result, so failed-only hides passing policy observations. **Show all evidence
+(coverage)** restores the complete evidence for that result; counts distinguish
+shown items from retained items. Waived results retain their original
+observations. Unclassified supporting or legacy evidence is labeled **Context**
+and remains visible rather than guessing an outcome from its text.
+
+Existing findings remain readable. Re-run offline `analyze` against the saved
+snapshot, preserving the original rule configuration, then `report` to add
+supported observation outcomes to older findings. No Azure recollection is
+needed for this reporting change.
+
 Filters never change stored scores. MCSB rows aggregate **once per control
 per instance**, fail for any unwaived failure, and warn for unknown,
 unsupported or waived checks. The assessed-mapping rate uses known pass/fail
