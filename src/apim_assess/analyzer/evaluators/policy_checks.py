@@ -256,18 +256,23 @@ def inline_secrets(ctx: Context) -> Evaluation:
             if document.inline_secret_locations
             else ""
         )
+        reviews = (
+            f"review_locations={', '.join(document.inline_secret_review_locations)}; "
+            if document.inline_secret_review_locations
+            else ""
+        )
         observations.append(
             (
                 "fail"
                 if document.has_inline_secret_pattern
                 else "unknown"
-                if document.status == "unavailable"
+                if document.status == "unavailable" or document.inline_secret_review_locations
                 else "pass",
                 Evidence(
                     source=document.source,
                     detail=f"status={document.status}; "
                     f"has_inline_secret_pattern={document.has_inline_secret_pattern}; "
-                    f"{locations}no secret literal retained.",
+                    f"{locations}{reviews}no secret literal retained.",
                 ),
             )
         )
@@ -275,8 +280,10 @@ def inline_secrets(ctx: Context) -> Evaluation:
         observations,
         complete=inventory_complete(inventory) and ctx.complete("policyFragments"),
         summary=(
-            "Sanitizer-detected inline secret patterns warrant rotation and Key Vault review. "
-            "Pattern-free documents do not prove the absence of all secrets."
+            "Literal credentials or embedded credential patterns fail this bounded scan. "
+            "Unresolved credential expressions need review, not an assertion of exposure. "
+            "Rotate only confirmed exposed credentials and review supported Key Vault storage. "
+            "Runtime references and pattern-free documents do not prove upstream secret safety."
         ),
     )
 

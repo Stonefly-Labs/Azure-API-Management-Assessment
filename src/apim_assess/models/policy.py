@@ -42,9 +42,17 @@ class PolicyDocument(PolicyModel):
     xml: str | None = None
     has_inline_secret_pattern: bool = False
     inline_secret_locations: list[str] = Field(default_factory=list)
+    inline_secret_review_locations: list[str] = Field(default_factory=list)
     hardcoded_urls: list[str] = Field(default_factory=list)
     named_value_refs: list[str] = Field(default_factory=list)
     error_code: str | None = None
+
+    @model_serializer(mode="wrap")
+    def serialize(self, handler: SerializerFunctionWrapHandler) -> dict[str, object]:
+        data: dict[str, object] = handler(self)
+        if not self.inline_secret_review_locations:
+            data.pop("inline_secret_review_locations", None)
+        return data
 
 
 class CollectionCoverage(PolicyModel):

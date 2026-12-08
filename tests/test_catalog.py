@@ -1,5 +1,6 @@
 import hashlib
 from datetime import date, timedelta
+from html import escape
 
 import pytest
 from pydantic import ValidationError
@@ -24,7 +25,7 @@ from apim_assess.models.policy import (
     ResourceMetadata,
     SubResource,
 )
-from apim_assess.models.snapshot import HostCertificate, Region, ServiceSettings, Sku
+from apim_assess.models.snapshot import HostCertificate, Region, ServiceSettings, Sku, Snapshot
 from apim_assess.reporting.generator import render
 
 
@@ -605,11 +606,11 @@ def test_structural_and_regex_secret_scanner_detects_inline_secrets_without_fals
     )
     assert doc.has_inline_secret_pattern is True
     assert doc.inline_secret_locations == [
-        "inbound/authentication-basic@password:L6",
-        "inbound/set-header[name=x-api-key]:L8",
-        "inbound/set-query-parameter[name=code]:L11",
-        "inbound/validate-jwt/issuer-signing-keys/key:L14",
-        "inbound/set-variable[name=clientsecret]:L16",
+        "inbound/authentication-basic@password:L6 (literal credential value)",
+        "inbound/set-header[name=x-api-key]:L8 (literal credential value)",
+        "inbound/set-query-parameter[name=code]:L11 (literal credential value)",
+        "inbound/validate-jwt/issuer-signing-keys/key:L14 (literal credential value)",
+        "inbound/set-variable:L16 (literal credential value)",
     ]
     dumped = doc.model_dump_json()
     for val in (secret_pw, secret_key, secret_q, secret_jwt_key, secret_var):
@@ -619,8 +620,8 @@ def test_structural_and_regex_secret_scanner_detects_inline_secrets_without_fals
     sec15 = finding(catalog_snapshot, "APIM-SEC-015")
     assert sec15.result.outcome == "fail"
     assert any(
-        "locations=inbound/authentication-basic@password:L6, inbound/set-header[name=x-api-key]:L8"
-        in item.detail
+        "locations=inbound/authentication-basic@password:L6 (literal credential value), "
+        "inbound/set-header[name=x-api-key]:L8 (literal credential value)" in item.detail
         for item in sec15.result.evidence
     )
 
@@ -646,6 +647,133 @@ def test_structural_and_regex_secret_scanner_detects_inline_secrets_without_fals
     )
     assert clean_doc.has_inline_secret_pattern is False
     assert clean_doc.inline_secret_locations == []
+
+
+def test_signature_expression_reads_runtime_secrets_without_inline_credentials(catalog_snapshot):
+    expression = """@{
+        var apiKey = (string)context.Variables["partnerApiKey"];
+        var secret = (string)context.Variables["partnerSecret"];
+        var timestamp = DateTimeOffset.UtcNow.ToUnixTimeSeconds().ToString();
+        var stringToSign = apiKey + secret + timestamp;
+        using (var md5 = System.Security.Cryptography.MD5.Create())
+        {
+            var bytes = md5.ComputeHash(System.Text.Encoding.UTF8.GetBytes(stringToSign));
+            var sb = new System.Text.StringBuilder();
+            for (int i = 0; i < bytes.Length; i++)
+            {
+                sb.Append(bytes[i].ToString("x2"));
+            }
+            return sb.ToString();
+        }
+    }"""
+    put(
+        catalog_snapshot,
+        inbound=f'<set-variable name="signature" value="{escape(expression, quote=True)}"/>',
+    )
+    document = catalog_snapshot.instances[0].inventory.policies[""]
+    assert document.status == "available"
+    assert not document.has_inline_secret_pattern
+    assert not document.inline_secret_review_locations
+    result = finding(catalog_snapshot, "APIM-SEC-015").result
+    assert result.outcome == "pass"
+    assert "do not prove upstream secret safety" in result.summary
+
+
+@pytest.mark.parametrize(
+    ("expression", "outcome"),
+    [
+        ('@((string)context.Variables["partnerSecret"])', "pass"),
+        ('@(context.Request.Headers.GetValueOrDefault("x-api-key", ""))', "pass"),
+        ('@(context.Variables.GetValueOrDefault<string>("apiKey", "{{vault-key}}"))', "pass"),
+        ('@("Bearer " + (string)context.Variables["token"])', "pass"),
+        ('@{ var apiKey = "{{vault-key}}"; return apiKey; }', "unknown"),
+        ('@("PRIVATE_SENTINEL")', "fail"),
+        ('@(@"PRIVATE_SENTINEL")', "fail"),
+        ('@("{{vault-key}}" + "PRIVATE_SENTINEL")', "fail"),
+        ('@("PRIVATE_SENTINEL" + (string)context.Variables["suffix"])', "fail"),
+        ('@(string.Concat("PRIVATE_SENTINEL", context.Subscription.Key))', "fail"),
+        ('@(context.Request.Headers.GetValueOrDefault("x-api-key", "PRIVATE_SENTINEL"))', "fail"),
+        ('@((string)context.Variables["key"] ?? "PRIVATE_SENTINEL")', "fail"),
+        ("@(GetCredential())", "unknown"),
+        ('@(DateTime.UtcNow.ToString("yyyyMMdd"))', "unknown"),
+        ('@($"Bearer {context.Subscription.Key}")', "unknown"),
+        ('@{ var value = "PRIVATE_SENTINEL"; return value; }', "unknown"),
+    ],
+)
+def test_sensitive_expression_literals_references_and_review(catalog_snapshot, expression, outcome):
+    put(
+        catalog_snapshot,
+        inbound=f'<set-variable name="apiKey" value="{escape(expression, quote=True)}"/>',
+    )
+    assessment = analyze(catalog_snapshot)
+    item = next(item for item in assessment.findings if item.rule.id == "APIM-SEC-015")
+    assert item.result.outcome == outcome
+    assert "PRIVATE_SENTINEL" not in catalog_snapshot.model_dump_json()
+    assert "PRIVATE_SENTINEL" not in assessment.model_dump_json()
+    if outcome == "unknown":
+        assert any("unresolved credential expression" in ev.detail for ev in item.result.evidence)
+        document = catalog_snapshot.instances[0].inventory.policies[""]
+        assert not document.has_inline_secret_pattern
+
+
+@pytest.mark.parametrize(
+    "expression",
+    [
+        '@{ var apiKey = "PRIVATE_SENTINEL"; return "done"; }',
+        '@{ var password = @"PRIVATE_SENTINEL"; return "done"; }',
+        '@{ var apiKey = "PRIVATE_SENTINEL" + context.Subscription.Key; return "done"; }',
+        '@("Bearer PRIVATE_SENTINEL")',
+        '@("https://example.test/?key=PRIVATE_SENTINEL")',
+        r'@("api\u004bey=PRIVATE_SENTINEL")',
+    ],
+)
+def test_credential_literals_inside_non_sensitive_expressions_still_fail(
+    catalog_snapshot, expression
+):
+    put(
+        catalog_snapshot,
+        inbound=f'<set-variable name="signature" value="{escape(expression, quote=True)}"/>',
+    )
+    item = finding(catalog_snapshot, "APIM-SEC-015")
+    assert item.result.outcome == "fail"
+    assert any("inbound/set-variable@value:L1" in ev.detail for ev in item.result.evidence)
+    assert "PRIVATE_SENTINEL" not in catalog_snapshot.model_dump_json()
+    assert "PRIVATE_SENTINEL" not in item.model_dump_json()
+
+
+def test_expression_review_round_trips_and_renders_without_changing_legacy_digest(catalog_snapshot):
+    legacy = catalog_snapshot.model_dump_json()
+    assert "inline_secret_review_locations" not in legacy
+    assert digest(Snapshot.model_validate_json(legacy)) == digest(catalog_snapshot)
+    put(
+        catalog_snapshot,
+        inbound='<set-header name="Authorization"><value>@(GetCredential())</value></set-header>',
+    )
+    snapshot = Snapshot.model_validate_json(catalog_snapshot.model_dump_json())
+    assessment = analyze(snapshot)
+    result = next(item for item in assessment.findings if item.rule.id == "APIM-SEC-015")
+    assert result.result.outcome == "unknown"
+    assert result.severity == "Critical"
+    assert "inbound/set-header[name=authorization]:L1" in result.result.evidence[0].detail
+    html = render(snapshot, assessment)
+    assert "unresolved credential expression" in html
+    assert digest(snapshot) != digest(Snapshot.model_validate_json(legacy))
+
+
+def test_comment_and_fragment_scans_do_not_reintroduce_raw_expression_matches(catalog_snapshot):
+    inventory = catalog_snapshot.instances[0].inventory
+    inventory.fragments["policyFragments/test"] = sanitize_policy(
+        "synthetic-fragment",
+        '<fragment><set-body><![CDATA[@{ var apiKey = (string)context.Variables["key"]; '
+        "return apiKey; }]]></set-body></fragment>",
+        fragment=True,
+    )
+    assert finding(catalog_snapshot, "APIM-SEC-015").result.outcome == "pass"
+    put(catalog_snapshot, inbound="<!-- apiKey=PRIVATE_SENTINEL -->")
+    item = finding(catalog_snapshot, "APIM-SEC-015")
+    assert item.result.outcome == "fail"
+    assert any("xml/comment:L1 (credential pattern)" in ev.detail for ev in item.result.evidence)
+    assert "PRIVATE_SENTINEL" not in catalog_snapshot.model_dump_json()
 
 
 def test_unknown_and_deferred_overrides_are_not_silently_ignored(catalog_snapshot):

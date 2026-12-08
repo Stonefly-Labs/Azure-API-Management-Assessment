@@ -138,12 +138,13 @@
   non_prod_severity: High
   evaluator: inline_secrets
   applicability: All collected local policies and fragments, including policies overridden at runtime; pattern and structural evidence, not secret disclosure.
-  required_signals: [policies.has_inline_secret_pattern, fragments.has_inline_secret_pattern]
-  description: Retain only the boolean secret-pattern flag, sanitized structural location breadcrumbs and source. A pattern-free scan cannot prove every secret is absent.
+  required_signals: [policies.has_inline_secret_pattern, fragments.has_inline_secret_pattern, policies.inline_secret_review_locations, fragments.inline_secret_review_locations]
+  description: Fail literal credential values and recognizable credential patterns, retaining only flags, sanitized locations and detection reasons. Recognized runtime and named-value references are not inline credentials; unresolved credential expressions are unknown and need review. A pattern-free scan cannot prove every secret is absent or upstream storage is safe.
   business_impact: Embedded credentials complicate rotation and can leak through configuration exports.
-  remediation: Review the original policy securely, rotate confirmed exposed credentials and replace literals with supported Key Vault-backed named values or managed identity.
+  remediation: Review the original policy and any unresolved credential expressions securely. Rotate only confirmed exposed credentials and replace literals with supported Key Vault-backed named values or managed identity; workspace Key Vault integration is not supported.
   references:
     - https://learn.microsoft.com/en-us/azure/api-management/api-management-howto-properties
+    - https://learn.microsoft.com/en-us/azure/api-management/api-management-policy-expressions
 - id: APIM-SEC-016
   title: Subscription grants access to all APIs
   pillar: SEC
