@@ -202,17 +202,18 @@ def has_literal_url(value: str) -> bool:
 
 
 def _credential_pattern(value: str) -> bool:
-    without_nv = NAMED_VALUE_TOKEN.sub("", value)
-    if SECRET_PATTERN.search(without_nv):
+    # Joining spans across a named value can misread the next form parameter as its value.
+    if any(SECRET_PATTERN.search(span) for span in NAMED_VALUE_TOKEN.split(value)[::2]):
         return True
-    if without_nv.startswith(("https://", "http://")):
+    if value.startswith(("https://", "http://")):
         try:
-            parsed = urlsplit(without_nv)
+            parsed = urlsplit(value)
             return bool(
                 parsed.username
                 or parsed.password
                 or any(
-                    key.casefold() in SENSITIVE_QUERY_PARAMS and val.strip()
+                    key.casefold() in SENSITIVE_QUERY_PARAMS
+                    and NAMED_VALUE_TOKEN.sub("", val).strip()
                     for key, val in parse_qsl(
                         parsed.query, keep_blank_values=True, max_num_fields=1000
                     )
@@ -410,7 +411,9 @@ def _scan_policy(
         reason = _secret_reason(raw, sensitive=sensitive)
         if reason:
             locations = review_locations if reason == REVIEW_EXPRESSION else secret_locations
-            locations.append(f"{_with_line(loc, node)} ({reason})")
+            lineno = lines.get(id(node))
+            position = f"; policy document line {lineno}, opening tag" if lineno is not None else ""
+            locations.append(f"{_with_line(loc, node)} ({reason}{position})")
 
     def visit(node: ET.Element, section: str, parent_tag: str | None) -> None:
         current_section = (
@@ -509,7 +512,10 @@ def _scan_policy(
     visit(root, "fragment" if fragment else "", None)
     for text, lineno in comments:
         if _credential_pattern(text):
-            secret_locations.append(f"xml/comment:L{lineno} (credential pattern)")
+            secret_locations.append(
+                f"xml/comment:L{lineno} "
+                f"(credential pattern; policy document line {lineno}, comment start)"
+            )
     return (
         list(dict.fromkeys(secret_locations)),
         list(dict.fromkeys(review_locations)),

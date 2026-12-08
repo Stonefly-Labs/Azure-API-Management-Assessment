@@ -272,7 +272,14 @@ including hardcoded fallback values and literal/runtime concatenations, still
 fail. Unresolved credential expressions (for example, arbitrary method calls
 or string interpolation) produce an `unknown` review gap, not a confirmed leak
 or a pass. Evidence includes source, section, element, line and detection reason,
-never the credential or expression body. This is a bounded scan, not C# execution
+never the credential or expression body. `L26` means line 26 in the overall
+collected policy XML document, not line 26 within a `set-body` expression.
+Locations explicitly label this as the element's opening-tag line (or the
+comment's starting line), not the exact matching token's line. Keep the
+`inbound`/`outbound` section in view when locating repeated elements.
+Named-value references retain their boundaries during pattern detection so
+adjacent form/query parameters cannot be mistaken for literal secret values.
+This is a bounded scan, not C# execution
 or data-flow proof; a clean runtime reference does not establish safe upstream
 credential storage. Rotate only confirmed exposed credentials.
 
