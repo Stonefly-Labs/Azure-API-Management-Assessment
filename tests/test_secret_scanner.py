@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import socket
 
 import pytest
@@ -53,6 +54,48 @@ def test_nested_function_returns_are_not_confused_with_the_sensitive_policy_resu
 
 
 @pytest.mark.parametrize(
+    "query",
+    [
+        "mutation Login($secret: String!, $userKeyId: ObjectID!) { "
+        "createSession(input: { userKeyId: $userKeyId, secret: $secret }) { token } }",
+        "mutation Login($secret: [CredentialInput!]!) { login(input: $secret) { token } }",
+        'mutation Login($secret: String = "{{vault-secret}}") { login(secret: $secret) { token } }',
+        "mutation Login($secret: String = null) { login(secret: $secret) { token } }",
+    ],
+)
+def test_graphql_types_and_variable_references_are_not_keyword_credentials(query):
+    assert scan_secret(query) is None
+    assert scan_secret("@(" + json.dumps(query) + ")") is None
+
+
+@pytest.mark.parametrize(
+    "query",
+    [
+        'mutation Login { login(secret: "PRIVATE_SENTINEL") { token } }',
+        'mutation Login($secret: String = "PRIVATE_SENTINEL") { login(secret: $secret) { token } }',
+        'mutation Login($secret: String = "String!") { login(secret: $secret) { token } }',
+        'query { echo(value: "secret: String!") }',
+        "mutation Login($secret: String!) { login(secret: $secret)",
+        "mutation Login($secret: String!) { " + "nested { " * 40 + "token" + " }" * 41,
+        "mutation Login($secret: String!) { " + "token " * 20000 + "}",
+    ],
+)
+def test_graphql_literals_and_unproven_syntax_still_need_review(query):
+    signal = scan_secret(query)
+    assert signal is not None and signal.review
+
+
+def test_graphql_variable_defaults_and_references_do_not_hide_provider_patterns():
+    fake_token = "ghp_" + "Ab12" * 9
+    query = (
+        f'mutation Login($secret: String = "{fake_token}") {{ login(secret: $secret) {{ token }} }}'
+    )
+    signal = scan_secret(query)
+    assert signal is not None and not signal.review
+    assert fake_token not in signal.reason
+
+
+@pytest.mark.parametrize(
     "value",
     [
         '@(context.Variables["runtime"]',
@@ -91,9 +134,13 @@ def test_provider_detection_remains_local_with_no_verification_or_secret_logging
         (f'@("{fake_token}")', {}),
         ('@("ghp_" + "' + "Ab12" * 9 + '")', {}),
         ("apiKey=PRIVATE_SENTINEL", {"comment": True}),
+        ('mutation Login { login(secret: "PRIVATE_SENTINEL") { token } }', {}),
         ("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/", {}),
     ]:
         assert scan_secret(value, **kwargs) is not None
+    assert (
+        scan_secret("mutation Login($secret: String!) { login(secret: $secret) { token } }") is None
+    )
     assert not caplog.records
     captured = capsys.readouterr()
     assert captured.out == captured.err == ""

@@ -1,4 +1,5 @@
 import hashlib
+import json
 from datetime import date, timedelta
 from html import escape
 
@@ -833,6 +834,57 @@ def test_runtime_oauth_basic_auth_cache_and_interpolation_do_not_raise_secret_ga
     assert not document.inline_secret_locations
     assert not document.inline_secret_review_locations
     assert finding(catalog_snapshot, "APIM-SEC-015").result.outcome == "pass"
+
+
+@pytest.mark.parametrize(
+    ("default", "outcome"),
+    [
+        ("", "pass"),
+        (' = "PRIVATE_SENTINEL"', "unknown"),
+        (' = "' + "ghp_" + "Ab12" * 9 + '"', "fail"),
+    ],
+)
+def test_runtime_graphql_login_keeps_literal_evidence_without_flagging_types(
+    catalog_snapshot, default, outcome
+):
+    query = (
+        f"mutation Login($secret: String{default}, $userKeyId: ObjectID!) {{ "
+        "createSession(input: { userKeyId: $userKeyId, secret: $secret }) { token } }"
+    )
+    body = r"""@{
+        var userKeyId = (string)context.Variables["partnerUserKeyId"];
+        var secret = (string)context.Variables["partnerSecret"];
+        var q = QUERY;
+        var sb = new System.Text.StringBuilder();
+        sb.Append("{\"query\":\"");
+        sb.Append(q);
+        sb.Append("\",\"variables\":{\"userKeyId\":\"");
+        sb.Append(userKeyId);
+        sb.Append("\",\"secret\":\"");
+        sb.Append(secret);
+        sb.Append("\"}}");
+        return sb.ToString();
+    }""".replace("QUERY", json.dumps(query))
+    put(
+        catalog_snapshot,
+        inbound='<set-variable name="partnerUserKeyId" value="{{vault-user-key-id}}"/>'
+        '<set-variable name="partnerSecret" value="{{vault-secret}}"/>'
+        f'<send-request mode="new"><set-body>{escape(body)}</set-body></send-request>',
+    )
+    document = catalog_snapshot.instances[0].inventory.policies[""]
+    snapshot = Snapshot.model_validate_json(catalog_snapshot.model_dump_json())
+    assessment = analyze(snapshot)
+    item = next(item for item in assessment.findings if item.rule.id == "APIM-SEC-015")
+    assert item.result.outcome == outcome
+    if outcome == "pass":
+        assert not document.inline_secret_locations
+        assert not document.inline_secret_review_locations
+    else:
+        assert "inbound/set-body" in item.result.evidence[0].detail
+    for secret in ("PRIVATE_SENTINEL", "ghp_" + "Ab12" * 9):
+        assert secret not in snapshot.model_dump_json()
+        assert secret not in assessment.model_dump_json()
+        assert secret not in render(snapshot, assessment)
 
 
 @pytest.mark.parametrize(

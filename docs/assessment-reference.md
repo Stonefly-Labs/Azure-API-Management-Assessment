@@ -278,6 +278,13 @@ exposure. So do malformed expressions, ambiguous literal computations, and
 inspection-limit gaps. Parseable runtime-only calls do not generate a review
 gap merely because their implementation is unknown.
 
+For complete GraphQL documents, `graphql-core` distinguishes variable definitions
+and references (such as `$secret: String!` and `secret: $secret`) from keyword
+credential evidence. Literal defaults and argument values remain scanned.
+Malformed or over-budget GraphQL retains any existing keyword review; this is
+not a blanket exclusion for GraphQL text. Provider and entropy detectors still
+inspect the original literal.
+
 Scanning is local: no network verification, baselines, or scanner logging of
 candidate values. Evidence includes source, section, element, line and detection
 reason, never the credential or expression body. `L26` means line 26 in the overall

@@ -21,6 +21,19 @@ from detect_secrets.plugins.openai import OpenAIDetector
 from detect_secrets.plugins.private_key import PrivateKeyDetector
 from detect_secrets.plugins.slack import SlackDetector
 from detect_secrets.plugins.stripe import StripeDetector
+from graphql import GraphQLSyntaxError
+from graphql.language import (
+    ArgumentNode,
+    Lexer,
+    NullValueNode,
+    ObjectFieldNode,
+    Source,
+    TokenKind,
+    VariableDefinitionNode,
+    VariableNode,
+    parse,
+)
+from graphql.language import Node as GraphQLNode
 from tree_sitter import Language, Node, Parser
 
 NAMED_VALUE_TOKEN = re.compile(r"\{\{\s*([^{}\s]+?)\s*\}\}")
@@ -98,17 +111,76 @@ def _credential_parameters(value: str) -> bool:
     )
 
 
+def _graphql_keyword_text(value: str) -> str:
+    # Suppress keyword evidence only after proving GraphQL reference/type syntax.
+    try:
+        lexer = Lexer(Source(value))
+        depth = 0
+        for _ in range(20001):
+            token = lexer.advance()
+            if token.kind == TokenKind.EOF:
+                break
+            if token.kind in {TokenKind.BRACE_L, TokenKind.BRACKET_L, TokenKind.PAREN_L}:
+                depth += 1
+                if depth > 32:
+                    return value
+            elif token.kind in {TokenKind.BRACE_R, TokenKind.BRACKET_R, TokenKind.PAREN_R}:
+                depth -= 1
+        else:
+            return value
+        document = parse(value, max_tokens=20000)
+    except GraphQLSyntaxError:
+        # Invalid/over-budget input retains the original keyword review, not a clean result.
+        return value
+
+    replacements: list[tuple[int, int, str]] = []
+    stack: list[GraphQLNode] = [document]
+    while stack:
+        node = stack.pop()
+        if isinstance(node, VariableDefinitionNode) and node.loc and node.type.loc:
+            end = node.type.loc.end
+            replacement = ""
+            if node.default_value is not None and node.default_value.loc:
+                end = node.default_value.loc.end
+                if not isinstance(node.default_value, NullValueNode):
+                    literal = value[node.default_value.loc.start : end]
+                    replacement = f"{node.variable.name.value}: {literal}"
+            replacements.append((node.loc.start, end, replacement))
+            continue
+        elif (
+            isinstance(node, (ArgumentNode, ObjectFieldNode))
+            and isinstance(node.value, (VariableNode, NullValueNode))
+            and node.loc
+        ):
+            replacements.append((node.loc.start, node.loc.end, ""))
+        for key in node.keys:
+            child: object = getattr(node, key)
+            if isinstance(child, GraphQLNode):
+                stack.append(child)
+            elif isinstance(child, tuple):
+                stack.extend(item for item in child if isinstance(item, GraphQLNode))
+
+    parts: list[str] = []
+    end = 0
+    for start, stop, replacement in sorted(replacements):
+        parts.extend((value[end:start], replacement))
+        end = stop
+    parts.append(value[end:])
+    return "".join(parts)
+
+
 def _literal_signal(
     value: str, *, sensitive: bool = False, comment: bool = False
 ) -> SecretSignal | None:
     review = None
+    keyword_match = False
     for span in NAMED_VALUE_TOKEN.split(value)[::2]:
         for detector in _DETECTORS:
             # analyze_line/scan_line can verify credentials and log their values. Never call them.
             if next(detector.analyze_string(span), None) is not None:
                 return SecretSignal(f"detect-secrets {type(detector).__name__}")
         if next(_KEYWORDS.analyze_string(span, CONFIG_DENYLIST_REGEX_TO_GROUP), None) is not None:
-            review = SecretSignal("suspicious literal (detect-secrets KeywordDetector)", True)
+            keyword_match = True
         if len(span) >= 24:
             for detector in _ENTROPY:
                 if any(
@@ -119,6 +191,11 @@ def _literal_signal(
                     review = SecretSignal(
                         f"suspicious literal (detect-secrets {type(detector).__name__})", True
                     )
+    if keyword_match and any(
+        next(_KEYWORDS.analyze_string(span, CONFIG_DENYLIST_REGEX_TO_GROUP), None) is not None
+        for span in NAMED_VALUE_TOKEN.split(_graphql_keyword_text(value))[::2]
+    ):
+        review = SecretSignal("suspicious literal (detect-secrets KeywordDetector)", True)
     if not comment:
         if sensitive and _literal_value(value):
             return SecretSignal("literal credential value")
