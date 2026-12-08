@@ -9,6 +9,11 @@ from xml.etree import ElementTree as ET
 from defusedxml.common import DefusedXmlException
 from defusedxml.ElementTree import DefusedXMLParser
 
+from apim_assess.collector.secret_scanner import (
+    NAMED_VALUE_TOKEN,
+    SENSITIVE_VARIABLE_NAME,
+    scan_secret,
+)
 from apim_assess.models.policy import PolicyDocument
 
 REDACTED = "<REDACTED_SECRET>"
@@ -163,64 +168,11 @@ SENSITIVE_QUERY_PARAMS = {
     "password",
     "secret",
 }
-SENSITIVE_VARIABLE_NAME = re.compile(
-    r"(?:secret|password|passwd|pwd|api[-_]?key|access[-_]?key|connection[-_]?string)",
-    re.IGNORECASE,
-)
-NAMED_VALUE_TOKEN = re.compile(r"\{\{\s*([^{}\s]+?)\s*\}\}")
 LITERAL_URL_PATTERN = re.compile(r"(?i)https?://(?![\s\"')}]*\{\{)[a-z0-9.-]+")
-CONTEXT_LOOKUP_PATTERN = re.compile(
-    r'context\.[A-Za-z0-9_.<>]+\s*(?:\[\s*"[^"]*"\s*\]|\(\s*"[^"]*"(?:\s*,\s*"[^"]*"\s*)?\))'
-)
-QUOTED_STRING_PATTERN = re.compile(r'"([^"\\]*(?:\\.[^"\\]*)*)"')
-SECRET_PATTERN = re.compile(
-    r"(?i)((?<![A-Za-z0-9_-])bearer\s+(?!\{\{)[^\s\"'<>]+|"
-    r"(?<![A-Za-z0-9_-])basic\s+(?!\{\{)(?![A-Za-z0-9_-]+=[\"\'])[A-Za-z0-9+/=]{8,}|"
-    r"(?:password|pwd|api[-_]?key|accountkey|sharedaccesskey|sharedaccesssignature|"
-    r"instrumentationkey|client[-_]?secret|access[-_]?token)\s*[=:]\s*(?!\{\{)[^\s\"'<>]+|"
-    r"[?&](?:sig|api[-_]?key|x-api-key|code|client_secret|access_token)=(?!\{\{)[^&\s\"'<>]+|"
-    r"eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+|"
-    r"\b(?:sk-[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9]{20,}|xox[baprs]-[A-Za-z0-9-]{10,})\b)"
-)
 
 
 def has_literal_url(value: str) -> bool:
     return bool(LITERAL_URL_PATTERN.search(value))
-
-
-def _is_hardcoded_secret_value(raw: str) -> bool:
-    stripped = raw.strip()
-    if not stripped or stripped in {
-        REDACTED,
-        DYNAMIC,
-        REFERENCE,
-        LITERAL_URL,
-        LITERAL_ORIGIN,
-        COGNITIVE_AUDIENCE,
-    }:
-        return False
-    without_nv = NAMED_VALUE_TOKEN.sub("", stripped).strip()
-    if not without_nv or without_nv.casefold() in {
-        "bearer",
-        "basic",
-        "digest",
-        "token",
-        "apikey",
-        "api-key",
-    }:
-        return False
-    if stripped.startswith(("@(", "@{")):
-        if SECRET_PATTERN.search(without_nv):
-            return True
-        cleaned = CONTEXT_LOOKUP_PATTERN.sub("", without_nv)
-        literals = [m.group(1).strip() for m in QUOTED_STRING_PATTERN.finditer(cleaned)]
-        return any(
-            lit
-            and lit.casefold()
-            not in {"bearer", "basic", "digest", "token", "apikey", "api-key", ":"}
-            for lit in literals
-        )
-    return True
 
 
 class _LineTrackingBuilder(ET.TreeBuilder):
@@ -228,6 +180,7 @@ class _LineTrackingBuilder(ET.TreeBuilder):
         super().__init__()
         self.expat: Any = None
         self.lines: dict[int, int] = {}
+        self.comments: list[tuple[str, int]] = []
 
     def start(self, tag: str, attrs: dict[str, str]) -> ET.Element:
         elem = super().start(tag, attrs)
@@ -235,8 +188,14 @@ class _LineTrackingBuilder(ET.TreeBuilder):
             self.lines[id(elem)] = int(self.expat.CurrentLineNumber)
         return elem
 
+    def comment(self, text: str | None) -> ET.Element:
+        self.comments.append((text or "", int(self.expat.CurrentLineNumber)))
+        return super().comment(text)
 
-def _parse_xml_with_lines(xml: str) -> tuple[ET.Element, dict[int, int]]:
+
+def _parse_xml_with_lines(
+    xml: str,
+) -> tuple[ET.Element, dict[int, int], list[tuple[str, int]]]:
     builder = _LineTrackingBuilder()
     parser: Any = DefusedXMLParser(
         target=builder,
@@ -249,19 +208,32 @@ def _parse_xml_with_lines(xml: str) -> tuple[ET.Element, dict[int, int]]:
     root = parser.close()
     if not isinstance(root, ET.Element):
         raise ValueError("Invalid XML root")
-    return root, builder.lines
+    return root, builder.lines, builder.comments
 
 
 def _scan_policy(
-    root: ET.Element, xml: str, lines: dict[int, int], *, fragment: bool
-) -> tuple[list[str], list[str], list[str]]:
+    root: ET.Element,
+    lines: dict[int, int],
+    comments: list[tuple[str, int]],
+    *,
+    fragment: bool,
+) -> tuple[list[str], list[str], list[str], list[str]]:
     secret_locations: list[str] = []
+    review_locations: list[str] = []
     hardcoded_urls: list[str] = []
     named_values: set[str] = set()
 
     def _with_line(loc: str, node: ET.Element) -> str:
         lineno = lines.get(id(node))
         return f"{loc}:L{lineno}" if lineno is not None else loc
+
+    def record(raw: str, loc: str, node: ET.Element, *, sensitive: bool = False) -> None:
+        signal = scan_secret(raw, sensitive=sensitive)
+        if signal:
+            locations = review_locations if signal.review else secret_locations
+            lineno = lines.get(id(node))
+            position = f"; policy document line {lineno}, opening tag" if lineno is not None else ""
+            locations.append(f"{_with_line(loc, node)} ({signal.reason}{position})")
 
     def visit(node: ET.Element, section: str, parent_tag: str | None) -> None:
         current_section = (
@@ -288,114 +260,87 @@ def _scan_policy(
         elif node.tag == "rewrite-uri" and has_literal_url(node.attrib.get("template", "")):
             hardcoded_urls.append(_with_line(f"{current_section}/rewrite-uri@template", node))
 
-        handled_value_children = False
-        if node.tag == "authentication-basic" and _is_hardcoded_secret_value(
-            node.attrib.get("password", "")
-        ):
-            secret_locations.append(
-                _with_line(f"{current_section}/authentication-basic@password", node)
+        if node.tag == "authentication-basic":
+            record(
+                node.attrib.get("password", ""),
+                f"{current_section}/authentication-basic@password",
+                node,
+                sensitive=True,
             )
-        elif (
-            node.tag == "set-header"
-            and node.attrib.get("exists-action", "").lower() != "delete"
-            and node.attrib.get("name", "").strip().lower() in SENSITIVE_HEADERS
-        ):
-            hdr = node.attrib.get("name", "").strip().lower()
-            val_child = next(
-                (
-                    child
-                    for child in node
-                    if child.tag == "value" and _is_hardcoded_secret_value(child.text or "")
-                ),
-                None,
+        sensitive_variable = node.tag == "set-variable" and bool(
+            SENSITIVE_VARIABLE_NAME.search(node.attrib.get("name", ""))
+        )
+        if sensitive_variable:
+            record(
+                node.attrib.get("value", ""),
+                f"{current_section}/set-variable",
+                node,
+                sensitive=True,
             )
-            if val_child is not None:
-                secret_locations.append(
-                    _with_line(f"{current_section}/set-header[name={hdr}]", val_child)
-                )
-                handled_value_children = True
-        elif (
-            node.tag == "set-query-parameter"
-            and node.attrib.get("exists-action", "").lower() != "delete"
-            and node.attrib.get("name", "").strip().lower() in SENSITIVE_QUERY_PARAMS
-        ):
-            param = node.attrib.get("name", "").strip().lower()
-            val_child = next(
-                (
-                    child
-                    for child in node
-                    if child.tag == "value" and _is_hardcoded_secret_value(child.text or "")
-                ),
-                None,
-            )
-            if val_child is not None:
-                secret_locations.append(
-                    _with_line(f"{current_section}/set-query-parameter[name={param}]", val_child)
-                )
-                handled_value_children = True
-        handled_value_attr = False
-        if (
-            node.tag == "set-variable"
-            and SENSITIVE_VARIABLE_NAME.search(node.attrib.get("name", ""))
-            and _is_hardcoded_secret_value(node.attrib.get("value", ""))
-        ):
-            var_name = node.attrib.get("name", "").strip().lower()
-            secret_locations.append(
-                _with_line(f"{current_section}/set-variable[name={var_name}]", node)
-            )
-            handled_value_attr = True
-        elif (
+        signing_key = (
             node.tag == "key"
             and parent_tag in {"issuer-signing-keys", "decryption-keys"}
             and not node.attrib.get("certificate-id")
-            and _is_hardcoded_secret_value(node.text or "")
-        ):
-            secret_locations.append(
-                _with_line(f"{current_section}/validate-jwt/{parent_tag}/key", node)
+        )
+        if signing_key:
+            record(
+                node.text or "",
+                f"{current_section}/validate-jwt/{parent_tag}/key",
+                node,
+                sensitive=True,
             )
 
         for key, raw_attr in node.attrib.items():
             if (node.tag == "authentication-basic" and key == "password") or (
-                handled_value_attr and key == "value"
+                sensitive_variable and key == "value"
             ):
                 continue
-            cleaned_attr = NAMED_VALUE_TOKEN.sub("", raw_attr)
-            if key in {"base-url", "url", "template"} and url_api_key(cleaned_attr) is True:
-                secret_locations.append(_with_line(f"{current_section}/{node.tag}@{key}", node))
-            elif cleaned_attr.strip() and SECRET_PATTERN.search(raw_attr):
-                secret_locations.append(_with_line(f"{current_section}/{node.tag}@{key}", node))
+            record(raw_attr, f"{current_section}/{node.tag}@{key}", node)
 
         raw_text = (node.text or "").strip()
-        if raw_text and not (
-            node.tag == "key" and parent_tag in {"issuer-signing-keys", "decryption-keys"}
-        ):
-            cleaned_text = NAMED_VALUE_TOKEN.sub("", raw_text)
-            if node.tag == "set-url" and url_api_key(cleaned_text) is True:
-                secret_locations.append(_with_line(f"{current_section}/set-url", node))
-            elif cleaned_text.strip() and SECRET_PATTERN.search(raw_text):
-                if not (
-                    node.tag == "value" and parent_tag in {"set-header", "set-query-parameter"}
-                ):
-                    loc = (
-                        f"{current_section}/{parent_tag}/value"
-                        if node.tag == "value" and parent_tag
-                        else f"{current_section}/{node.tag}"
-                    )
-                    secret_locations.append(_with_line(loc, node))
+        if raw_text and not signing_key:
+            loc = (
+                f"{current_section}/{parent_tag}/value"
+                if node.tag == "value" and parent_tag in {"set-header", "set-query-parameter"}
+                else f"{current_section}/{node.tag}"
+            )
+            record(raw_text, loc, node)
+        if node.tail:
+            record(node.tail, f"{current_section}/text", node)
 
         for child in node:
-            if handled_value_children and child.tag == "value":
-                for match in NAMED_VALUE_TOKEN.finditer(child.text or ""):
-                    named_values.add(reference_id(match.group(1).casefold()))
-                continue
+            name = node.attrib.get("name", "").strip().lower()
+            sensitive_value = (
+                child.tag == "value"
+                and node.attrib.get("exists-action", "").lower() != "delete"
+                and (
+                    node.tag == "set-header"
+                    and name in SENSITIVE_HEADERS
+                    or node.tag == "set-query-parameter"
+                    and name in SENSITIVE_QUERY_PARAMS
+                )
+            )
+            if sensitive_value:
+                record(
+                    child.text or "",
+                    f"{current_section}/{node.tag}[name={name}]",
+                    child,
+                    sensitive=True,
+                )
             visit(child, current_section, node.tag)
 
     visit(root, "fragment" if fragment else "", None)
-    if not secret_locations and (comment_match := SECRET_PATTERN.search(xml)):
-        lineno = xml.count("\n", 0, comment_match.start()) + 1
-        secret_locations.append(f"xml/comment-or-text:L{lineno}")
+    for text, lineno in comments:
+        signal = scan_secret(text, comment=True)
+        if signal:
+            locations = review_locations if signal.review else secret_locations
+            locations.append(
+                f"xml/comment:L{lineno} "
+                f"({signal.reason}; policy document line {lineno}, comment start)"
+            )
     return (
         list(dict.fromkeys(secret_locations)),
+        list(dict.fromkeys(review_locations)),
         list(dict.fromkeys(hardcoded_urls)),
         sorted(named_values),
     )
@@ -537,7 +482,7 @@ def sanitize_policy(
     if len(xml.encode("utf-8")) > MAX_XML_BYTES:
         return unavailable("XML_TOO_LARGE")
     try:
-        root, lines = _parse_xml_with_lines(xml)
+        root, lines, comments = _parse_xml_with_lines(xml)
     except (ET.ParseError, DefusedXmlException, ValueError):
         return unavailable("INVALID_XML")
     if root.tag != ("fragment" if fragment else "policies"):
@@ -547,8 +492,10 @@ def sanitize_policy(
         return unavailable("XML_TOO_COMPLEX")
     if fragment and any(node.tag in {*SECTIONS, "base", "include-fragment"} for node in nodes):
         return unavailable("INVALID_FRAGMENT_STRUCTURE")
-    secret_locations, hardcoded_urls, named_value_refs = (
-        ([], [], []) if already_sanitized else _scan_policy(root, xml, lines, fragment=fragment)
+    secret_locations, review_locations, hardcoded_urls, named_value_refs = (
+        ([], [], [], [])
+        if already_sanitized
+        else _scan_policy(root, lines, comments, fragment=fragment)
     )
     secret_pattern = bool(secret_locations)
     header_values: dict[int, str] = {}
@@ -715,6 +662,7 @@ def sanitize_policy(
         xml=safe_xml,
         has_inline_secret_pattern=secret_pattern,
         inline_secret_locations=secret_locations,
+        inline_secret_review_locations=review_locations,
         hardcoded_urls=hardcoded_urls,
         named_value_refs=named_value_refs,
     )

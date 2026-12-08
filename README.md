@@ -32,8 +32,10 @@ python -m venv .venv
 ```
 
 Installation is currently source-based; PyPI publication is not configured.
-The package is a pure-Python wheel. On Windows, `apim-assess.exe` is the
-installer-generated Python command launcher, not a compiled assessment binary.
+The application wheel is Python; its C# policy parser uses native Tree-sitter
+dependencies installed by pip (platform wheels where available). On Windows,
+`apim-assess.exe` is the installer-generated Python command launcher, not a
+compiled assessment binary.
 
 Install `".[mcp]"` instead of `.` if you want the optional local MCP interface.
 Contributor dependencies are separate: see [Development](#development).

@@ -1,5 +1,7 @@
 import hashlib
+import json
 from datetime import date, timedelta
+from html import escape
 
 import pytest
 from pydantic import ValidationError
@@ -24,7 +26,7 @@ from apim_assess.models.policy import (
     ResourceMetadata,
     SubResource,
 )
-from apim_assess.models.snapshot import HostCertificate, Region, ServiceSettings, Sku
+from apim_assess.models.snapshot import HostCertificate, Region, ServiceSettings, Sku, Snapshot
 from apim_assess.reporting.generator import render
 
 
@@ -578,7 +580,7 @@ def test_secret_named_values_cross_reference_policy_and_fragment_usage(catalog_s
     assert f"referenced_by=apis/orders, {frag_key};" in plain_detail
 
 
-def test_structural_and_regex_secret_scanner_detects_inline_secrets_without_false_positives(
+def test_structural_and_library_secret_scanner_detects_inline_secrets_without_false_positives(
     catalog_snapshot,
 ):
     secret_pw = "SuperSecretBasicPass123!"
@@ -605,11 +607,15 @@ def test_structural_and_regex_secret_scanner_detects_inline_secrets_without_fals
     )
     assert doc.has_inline_secret_pattern is True
     assert doc.inline_secret_locations == [
-        "inbound/authentication-basic@password:L6",
-        "inbound/set-header[name=x-api-key]:L8",
-        "inbound/set-query-parameter[name=code]:L11",
-        "inbound/validate-jwt/issuer-signing-keys/key:L14",
-        "inbound/set-variable[name=clientsecret]:L16",
+        "inbound/authentication-basic@password:L6 "
+        "(literal credential value; policy document line 6, opening tag)",
+        "inbound/set-header[name=x-api-key]:L8 "
+        "(literal credential value; policy document line 8, opening tag)",
+        "inbound/set-query-parameter[name=code]:L11 "
+        "(literal credential value; policy document line 11, opening tag)",
+        "inbound/validate-jwt/issuer-signing-keys/key:L14 "
+        "(literal credential value; policy document line 14, opening tag)",
+        "inbound/set-variable:L16 (literal credential value; policy document line 16, opening tag)",
     ]
     dumped = doc.model_dump_json()
     for val in (secret_pw, secret_key, secret_q, secret_jwt_key, secret_var):
@@ -619,8 +625,10 @@ def test_structural_and_regex_secret_scanner_detects_inline_secrets_without_fals
     sec15 = finding(catalog_snapshot, "APIM-SEC-015")
     assert sec15.result.outcome == "fail"
     assert any(
-        "locations=inbound/authentication-basic@password:L6, inbound/set-header[name=x-api-key]:L8"
-        in item.detail
+        "locations=inbound/authentication-basic@password:L6 "
+        "(literal credential value; policy document line 6, opening tag), "
+        "inbound/set-header[name=x-api-key]:L8 "
+        "(literal credential value; policy document line 8, opening tag)" in item.detail
         for item in sec15.result.evidence
     )
 
@@ -646,6 +654,375 @@ def test_structural_and_regex_secret_scanner_detects_inline_secrets_without_fals
     )
     assert clean_doc.has_inline_secret_pattern is False
     assert clean_doc.inline_secret_locations == []
+
+
+def test_signature_expression_reads_runtime_secrets_without_inline_credentials(catalog_snapshot):
+    expression = """@{
+        var apiKey = (string)context.Variables["partnerApiKey"];
+        var secret = (string)context.Variables["partnerSecret"];
+        var timestamp = DateTimeOffset.UtcNow.ToUnixTimeSeconds().ToString();
+        var stringToSign = apiKey + secret + timestamp;
+        using (var md5 = System.Security.Cryptography.MD5.Create())
+        {
+            var bytes = md5.ComputeHash(System.Text.Encoding.UTF8.GetBytes(stringToSign));
+            var sb = new System.Text.StringBuilder();
+            for (int i = 0; i < bytes.Length; i++)
+            {
+                sb.Append(bytes[i].ToString("x2"));
+            }
+            return sb.ToString();
+        }
+    }"""
+    put(
+        catalog_snapshot,
+        inbound=f'<set-variable name="signature" value="{escape(expression, quote=True)}"/>',
+    )
+    document = catalog_snapshot.instances[0].inventory.policies[""]
+    assert document.status == "available"
+    assert not document.has_inline_secret_pattern
+    assert not document.inline_secret_review_locations
+    result = finding(catalog_snapshot, "APIM-SEC-015").result
+    assert result.outcome == "pass"
+    assert "do not prove upstream secret safety" in result.summary
+
+
+@pytest.mark.parametrize(
+    ("expression", "outcome"),
+    [
+        ('@((string)context.Variables["partnerSecret"])', "pass"),
+        ('@(context.Request.Headers.GetValueOrDefault("x-api-key", ""))', "pass"),
+        ('@(context.Variables.GetValueOrDefault<string>("apiKey", "{{vault-key}}"))', "pass"),
+        ('@("Bearer " + (string)context.Variables["token"])', "pass"),
+        ('@{ var apiKey = "{{vault-key}}"; return apiKey; }', "pass"),
+        ('@("PRIVATE_SENTINEL")', "fail"),
+        ('@(@"PRIVATE_SENTINEL")', "fail"),
+        ('@("{{vault-key}}" + "PRIVATE_SENTINEL")', "fail"),
+        ('@("PRIVATE_SENTINEL" + (string)context.Variables["suffix"])', "fail"),
+        ('@(string.Concat("PRIVATE_SENTINEL", context.Subscription.Key))', "fail"),
+        ('@(context.Request.Headers.GetValueOrDefault("x-api-key", "PRIVATE_SENTINEL"))', "fail"),
+        ('@((string)context.Variables["key"] ?? "PRIVATE_SENTINEL")', "fail"),
+        ("@(GetCredential())", "pass"),
+        ('@(DateTime.UtcNow.ToString("yyyyMMdd"))', "pass"),
+        ('@($"Bearer {context.Subscription.Key}")', "pass"),
+        ('@{ var value = "PRIVATE_SENTINEL"; return value; }', "fail"),
+        ('@(ComputeCredential("PRIVATE_SENTINEL"))', "unknown"),
+        (
+            '@{ var value = "PRIVATE_SENTINEL"; '
+            'value = (string)context.Variables["runtime"]; return value; }',
+            "unknown",
+        ),
+        (
+            '@{ var value = (string)context.Variables["runtime"]; '
+            'value = "PRIVATE_SENTINEL"; return value; }',
+            "unknown",
+        ),
+    ],
+)
+def test_sensitive_expression_literals_references_and_review(catalog_snapshot, expression, outcome):
+    put(
+        catalog_snapshot,
+        inbound=f'<set-variable name="apiKey" value="{escape(expression, quote=True)}"/>',
+    )
+    assessment = analyze(catalog_snapshot)
+    item = next(item for item in assessment.findings if item.rule.id == "APIM-SEC-015")
+    assert item.result.outcome == outcome
+    assert "PRIVATE_SENTINEL" not in catalog_snapshot.model_dump_json()
+    assert "PRIVATE_SENTINEL" not in assessment.model_dump_json()
+    if outcome == "unknown":
+        assert any(
+            "literal in unresolved credential computation" in ev.detail
+            for ev in item.result.evidence
+        )
+        document = catalog_snapshot.instances[0].inventory.policies[""]
+        assert not document.has_inline_secret_pattern
+
+
+@pytest.mark.parametrize(
+    "expression",
+    [
+        '@{ var apiKey = "PRIVATE_SENTINEL"; return "done"; }',
+        '@{ var password = @"PRIVATE_SENTINEL"; return "done"; }',
+        '@{ var apiKey = "PRIVATE_SENTINEL" + context.Subscription.Key; return "done"; }',
+        '@("https://example.test/?key=PRIVATE_SENTINEL")',
+        r'@("api\u004bey=PRIVATE_SENTINEL")',
+        '@("password=" + "PRIVATE_SENTINEL")',
+        r'@($"api\u004bey=PRIVATE_SENTINEL")',
+    ],
+)
+def test_credential_literals_inside_non_sensitive_expressions_still_fail(
+    catalog_snapshot, expression
+):
+    put(
+        catalog_snapshot,
+        inbound=f'<set-variable name="signature" value="{escape(expression, quote=True)}"/>',
+    )
+    item = finding(catalog_snapshot, "APIM-SEC-015")
+    assert item.result.outcome == "fail"
+    assert any("inbound/set-variable@value:L1" in ev.detail for ev in item.result.evidence)
+    assert "PRIVATE_SENTINEL" not in catalog_snapshot.model_dump_json()
+    assert "PRIVATE_SENTINEL" not in item.model_dump_json()
+
+
+def test_expression_review_round_trips_and_renders_without_changing_legacy_digest(catalog_snapshot):
+    legacy = catalog_snapshot.model_dump_json()
+    assert "inline_secret_review_locations" not in legacy
+    assert digest(Snapshot.model_validate_json(legacy)) == digest(catalog_snapshot)
+    put(
+        catalog_snapshot,
+        inbound='<set-header name="Authorization">'
+        '<value>@(ComputeCredential("PRIVATE_SENTINEL"))</value></set-header>',
+    )
+    snapshot = Snapshot.model_validate_json(catalog_snapshot.model_dump_json())
+    assessment = analyze(snapshot)
+    result = next(item for item in assessment.findings if item.rule.id == "APIM-SEC-015")
+    assert result.result.outcome == "unknown"
+    assert result.severity == "Critical"
+    assert "inbound/set-header[name=authorization]:L1" in result.result.evidence[0].detail
+    html = render(snapshot, assessment)
+    assert "literal in unresolved credential computation" in html
+    assert "PRIVATE_SENTINEL" not in html
+    assert digest(snapshot) != digest(Snapshot.model_validate_json(legacy))
+
+
+def test_comment_and_fragment_scans_do_not_reintroduce_raw_expression_matches(catalog_snapshot):
+    inventory = catalog_snapshot.instances[0].inventory
+    inventory.fragments["policyFragments/test"] = sanitize_policy(
+        "synthetic-fragment",
+        '<fragment><set-body><![CDATA[@{ var apiKey = (string)context.Variables["key"]; '
+        "return apiKey; }]]></set-body></fragment>",
+        fragment=True,
+    )
+    assert finding(catalog_snapshot, "APIM-SEC-015").result.outcome == "pass"
+    put(catalog_snapshot, inbound="<!-- apiKey=PRIVATE_SENTINEL -->")
+    item = finding(catalog_snapshot, "APIM-SEC-015")
+    assert item.result.outcome == "unknown"
+    assert any(
+        "xml/comment:L1 (suspicious literal (detect-secrets KeywordDetector); "
+        "policy document line 1, comment start)" in ev.detail
+        for ev in item.result.evidence
+    )
+    assert "PRIVATE_SENTINEL" not in catalog_snapshot.model_dump_json()
+
+
+def test_runtime_oauth_basic_auth_cache_and_interpolation_do_not_raise_secret_gaps(
+    catalog_snapshot,
+):
+    basic = """@{
+        var id = (string)context.Variables["partnerClientId"];
+        var secret = (string)context.Variables["partnerClientSecret"];
+        return "Basic " + System.Convert.ToBase64String(
+            System.Text.Encoding.ASCII.GetBytes(id + ":" + secret));
+    }"""
+    token = """@{
+        var r = (IResponse)context.Variables["tokenResponse"];
+        var j = r.Body.As<JObject>();
+        return (string)j["access_token"];
+    }"""
+    put(
+        catalog_snapshot,
+        inbound='<set-variable name="partnerClientSecret" value="{{vault-client-secret}}"/>'
+        "<!-- Build Basic auth for partner OAuth token endpoint -->"
+        f'<set-variable name="partnerBasicAuth" value="{escape(basic, quote=True)}"/>'
+        "<set-body>grant_type=client_credentials</set-body>"
+        f'<set-variable name="partnerAccessToken" value="{escape(token, quote=True)}"/>'
+        '<set-header name="Authorization"><value>'
+        '@($"Bearer {(string)context.Variables["partnerAccessToken"]}")</value></set-header>'
+        '<set-header name="transactionSrc"><value>'
+        '@($"APIM-{context.Deployment.Region}")</value></set-header>',
+    )
+    document = catalog_snapshot.instances[0].inventory.policies[""]
+    assert not document.inline_secret_locations
+    assert not document.inline_secret_review_locations
+    assert finding(catalog_snapshot, "APIM-SEC-015").result.outcome == "pass"
+
+
+@pytest.mark.parametrize(
+    ("default", "outcome"),
+    [
+        ("", "pass"),
+        (' = "PRIVATE_SENTINEL"', "unknown"),
+        (' = "' + "ghp_" + "Ab12" * 9 + '"', "fail"),
+    ],
+)
+def test_runtime_graphql_login_keeps_literal_evidence_without_flagging_types(
+    catalog_snapshot, default, outcome
+):
+    query = (
+        f"mutation Login($secret: String{default}, $userKeyId: ObjectID!) {{ "
+        "createSession(input: { userKeyId: $userKeyId, secret: $secret }) { token } }"
+    )
+    body = r"""@{
+        var userKeyId = (string)context.Variables["partnerUserKeyId"];
+        var secret = (string)context.Variables["partnerSecret"];
+        var q = QUERY;
+        var sb = new System.Text.StringBuilder();
+        sb.Append("{\"query\":\"");
+        sb.Append(q);
+        sb.Append("\",\"variables\":{\"userKeyId\":\"");
+        sb.Append(userKeyId);
+        sb.Append("\",\"secret\":\"");
+        sb.Append(secret);
+        sb.Append("\"}}");
+        return sb.ToString();
+    }""".replace("QUERY", json.dumps(query))
+    put(
+        catalog_snapshot,
+        inbound='<set-variable name="partnerUserKeyId" value="{{vault-user-key-id}}"/>'
+        '<set-variable name="partnerSecret" value="{{vault-secret}}"/>'
+        f'<send-request mode="new"><set-body>{escape(body)}</set-body></send-request>',
+    )
+    document = catalog_snapshot.instances[0].inventory.policies[""]
+    snapshot = Snapshot.model_validate_json(catalog_snapshot.model_dump_json())
+    assessment = analyze(snapshot)
+    item = next(item for item in assessment.findings if item.rule.id == "APIM-SEC-015")
+    assert item.result.outcome == outcome
+    if outcome == "pass":
+        assert not document.inline_secret_locations
+        assert not document.inline_secret_review_locations
+    else:
+        assert "inbound/set-body" in item.result.evidence[0].detail
+    for secret in ("PRIVATE_SENTINEL", "ghp_" + "Ab12" * 9):
+        assert secret not in snapshot.model_dump_json()
+        assert secret not in assessment.model_dump_json()
+        assert secret not in render(snapshot, assessment)
+
+
+@pytest.mark.parametrize(
+    ("body", "outcome"),
+    [
+        ("ghp_" + "Ab12" * 9, "fail"),
+        ("apiKey=PRIVATE_SENTINEL", "unknown"),
+        ("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/", "unknown"),
+        ('@("Bearer PRIVATE_SENTINEL")', "unknown"),
+        ('@(context.Variables["runtime"]', "unknown"),
+    ],
+)
+def test_library_evidence_confidence_survives_real_dispatch_and_redaction(
+    catalog_snapshot, body, outcome
+):
+    put(catalog_snapshot, inbound=f"<set-body>{escape(body)}</set-body>")
+    # Form parameters have structural credential context; the keyword-only case is a comment.
+    if body.startswith("apiKey="):
+        put(catalog_snapshot, inbound=f"<!-- {body} -->")
+    snapshot = Snapshot.model_validate_json(catalog_snapshot.model_dump_json())
+    assessment = analyze(snapshot)
+    item = next(item for item in assessment.findings if item.rule.id == "APIM-SEC-015")
+    assert item.result.outcome == outcome
+    assert item.severity == "Critical"
+    assert body not in snapshot.model_dump_json()
+    assert body not in assessment.model_dump_json()
+    assert body not in render(snapshot, assessment)
+
+
+@pytest.mark.parametrize(
+    ("body", "outcome"),
+    [
+        (
+            "grant_type=refresh_token&client_secret={{vault-client-secret}}"
+            "&refresh_token={{vault-refresh-token}}",
+            "pass",
+        ),
+        (
+            '@("client_secret={{vault-client-secret}}&refresh_token="'
+            ' + (string)context.Variables["cachedToken"])',
+            "pass",
+        ),
+        (
+            "client_secret={{vault-client-secret}}&access_token=PRIVATE_SENTINEL",
+            "fail",
+        ),
+        (
+            "client_secret=PRIVATE_SENTINEL&refresh_token={{vault-refresh-token}}",
+            "fail",
+        ),
+        (
+            "https://example.test/?client_secret={{vault-client-secret}}&page=2",
+            "pass",
+        ),
+        (
+            "https://example.test/?client_secret={{vault-client-secret}}&key=PRIVATE_SENTINEL",
+            "fail",
+        ),
+    ],
+)
+def test_named_value_boundaries_do_not_turn_form_parameters_into_secrets(
+    catalog_snapshot, body, outcome
+):
+    put(catalog_snapshot, inbound=f"<set-body>{escape(body)}</set-body>")
+    item = finding(catalog_snapshot, "APIM-SEC-015")
+    assert item.result.outcome == outcome
+    assert "PRIVATE_SENTINEL" not in catalog_snapshot.model_dump_json()
+    assert "PRIVATE_SENTINEL" not in item.model_dump_json()
+
+
+def test_cached_token_fallback_and_response_rewrite_are_not_inline_secrets(catalog_snapshot):
+    fallback = """@{
+        var cached = context.Variables.GetValueOrDefault<string>("currentToken");
+        if (string.IsNullOrEmpty(cached)) { return (string)"{{vault-refresh-token}}"; }
+        else { return cached; }
+    }"""
+    rewrite = """@{
+        var body = context.Response.Body.As<string>(preserveContent: true);
+        if (string.IsNullOrEmpty(body)) { return body; }
+        try {
+            var json = Newtonsoft.Json.Linq.JObject.Parse(body);
+            var baseUrl = context.Variables.GetValueOrDefault<string>("baseUrl", "");
+            var limit = context.Variables.GetValueOrDefault<string>("limit", "25");
+            var nextPage = json["NextPage"];
+            if (nextPage != null && !string.IsNullOrEmpty(nextPage.ToString())) {
+                var nextPageUrl = nextPage.ToString();
+                var offsetKey = "offset=";
+                var offsetIndex = nextPageUrl.IndexOf(offsetKey);
+                if (offsetIndex >= 0) {
+                    var offset = nextPageUrl.Substring(offsetIndex + offsetKey.Length);
+                    var ampIndex = offset.IndexOf("&");
+                    if (ampIndex >= 0) { offset = offset.Substring(0, ampIndex); }
+                    json["NextPage"] = baseUrl + "?limit=" + limit + "&nextPage=" + offset;
+                } else { json["NextPage"] = null; }
+            }
+            var items = json["Items"] as Newtonsoft.Json.Linq.JArray;
+            if (items != null) {
+                foreach (var item in items) {
+                    var itemObj = item as Newtonsoft.Json.Linq.JObject;
+                    if (itemObj != null) {
+                        itemObj.Remove("URI");
+                        itemObj.Remove("WorkflowActionUrl");
+                    }
+                }
+            }
+            return json.ToString();
+        } catch { return body; }
+    }"""
+    put(
+        catalog_snapshot,
+        inbound=f'<set-variable name="refreshTokenToUse" value="{escape(fallback, quote=True)}"/>',
+        outbound=f"<set-body>{escape(rewrite)}</set-body>",
+    )
+    assert finding(catalog_snapshot, "APIM-SEC-015").result.outcome == "pass"
+
+
+def test_secret_locations_identify_overall_document_line_and_opening_tag(catalog_snapshot):
+    xml = """<!-- policy header -->
+<policies>
+  <inbound>
+    <base/>
+    <set-body>@{
+        var clientSecret = "PRIVATE_SENTINEL";
+        return clientSecret;
+    }</set-body>
+  </inbound>
+  <outbound><set-body>@(context.Response.Body.As&lt;string&gt;())</set-body></outbound>
+</policies>"""
+    document = sanitize_policy("synthetic-policy", xml)
+    catalog_snapshot.instances[0].inventory.policies[""] = document
+    item = finding(catalog_snapshot, "APIM-SEC-015")
+    assert item.result.outcome == "fail"
+    assert document.inline_secret_locations == [
+        "inbound/set-body:L5 (literal credential value; policy document line 5, opening tag)"
+    ]
+    html = render(catalog_snapshot, analyze(catalog_snapshot))
+    assert "policy document line 5, opening tag" in html
+    assert "PRIVATE_SENTINEL" not in html
 
 
 def test_unknown_and_deferred_overrides_are_not_silently_ignored(catalog_snapshot):
