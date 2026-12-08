@@ -69,7 +69,9 @@ The source of the classification is recorded. Use explicit `--env prod`
 for a production gateway regardless of its SKU.
 
 `--no-metrics` records disabled telemetry; it never creates healthy zeroes.
-`--lookback-days` accepts 1-30 (default 30). Collection ends at the previous
+`telemetry.lookback_days` and `--lookback-days` accept 1-90 (default 30).
+Metrics and optional Log Analytics queries share this requested window;
+the CLI flag overrides the configured value. Collection ends at the previous
 complete UTC hour. Requests use Total; Duration/BackendDuration use
 Average/Maximum; Capacity uses Average (also Maximum on classic Premium);
 v2 CPU/memory use Average/Maximum. Regional baseline metrics are split by
@@ -80,6 +82,16 @@ certificate payloads, subscription keys, publisher contacts, arbitrary tags
 and raw response bodies are never persisted. URL values are classified, not
 stored. Safe typed metadata is projected before persistence. Errors retain
 stable codes, never raw response bodies or credential exception text.
+
+For example, `telemetry: {lookback_days: 60}` requests 60 days without changing
+the default for other assessments. The 90-day cap is a product bound within
+Azure Monitor's [93-day platform metric retention](https://learn.microsoft.com/azure/azure-monitor/metrics/data-platform-metrics#retention-of-metrics),
+not a promise of 90 days of available data. Log availability depends on the
+table plan, [queryable retention](https://learn.microsoft.com/azure/azure-monitor/logs/data-retention-configure),
+sampling and when logging was enabled; ordinary queries do not retrieve
+archived history automatically. Longer windows can increase collection time,
+report size and plan-dependent log-query costs. KQL row and timeout limits
+remain unchanged.
 
 Collection warnings distinguish permission failures, empty telemetry and
 disabled signals. Partial collection saves usable instances and warning
@@ -109,8 +121,13 @@ The Overview includes four inline SVG panels for gateway utilization, request
 volume by HTTP status code category, request volume by top APIs, and backend
 latency by API. Scope switching, keyboard-accessible legend toggles, light/dark
 themes, exact-value tables and print/PDF work without external runtime assets.
-The heading and UTC dates reflect the saved window, including shorter overrides
-and legacy artifacts; an old 14-day snapshot is never labeled as 30 days.
+The heading and UTC dates reflect the requested window saved in the snapshot,
+including 60/90-day overrides and legacy artifacts; an old 14-day snapshot is
+never labeled as 30 days. Daily tables distinguish observed hourly samples from
+expected hours across that whole window. Incomplete metrics retain collection
+warnings and cannot establish a healthy full-window utilization result.
+Successful KQL completion describes query execution, not proof of continuous
+logging or full-window retention; no temporal log coverage is inferred from it.
 
 Collection preserves the regional baseline series and adds separate dimensional
 queries. Request API series are bounded to the top five per instance by Total

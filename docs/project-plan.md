@@ -326,6 +326,7 @@ data must not be copied into source, fixtures, or committed artifacts.
 3. **Acceptance & boundaries:**
    - Verify offline `analyze -> report` and mocked `assess` replay across Classic and v2 instances, partial/unavailable metric states, and legacy snapshots without dimensional series.
    - Keep all CSS, JS, and SVG inline with zero external runtime requests.
+   - Maintenance extension: retain the 30-day default while accepting 1-90 days for the shared metrics/KQL window. Report the requested dates and observed metric coverage separately; query success does not prove full-window log retention.
 
 ---
 

@@ -243,6 +243,23 @@ def test_daily_rollups_preserve_missing_days_zeroes_and_aggregation(dimensional_
     assert chart["lines"][0]["points"][1]["value"] is None
 
 
+@pytest.mark.parametrize("days", [60, 90])
+def test_longer_requested_window_exposes_missing_history(dimensional_snapshot, days):
+    dimensional_snapshot.telemetry_start = dimensional_snapshot.telemetry_end - timedelta(days=days)
+    series = dimensional_snapshot.instances[0].metrics[0]
+    points = daily_points(series, "average", dimensional_snapshot)
+    assert len(points) == days
+    assert sum(point["expected"] for point in points) == days * 24
+    assert sum(point["hours"] for point in points) == 3
+    assert all(point["value"] is None and point["hours"] == 0 for point in points[: days - 30])
+    html = render(dimensional_snapshot, analyze(dimensional_snapshot))
+    assert f"{days}-Day Telemetry &amp; Trends" in html
+    assert "Requested telemetry window (UTC):" in html
+    assert dimensional_snapshot.telemetry_start.isoformat() in html
+    assert "Not collected</td><td>0 / 24 (partial / gap)" in html
+    assert "does not prove full-window log retention or continuous logging" in html
+
+
 def test_daily_rollups_use_utc_and_count_partial_window_edges(snapshot):
     snapshot.telemetry_start += timedelta(hours=18)
     snapshot.telemetry_end = snapshot.telemetry_start + timedelta(days=1)

@@ -23,7 +23,7 @@ modules:
     auto_discover: true
     resource_ids: []  # Explicit Microsoft.Network/applicationGateways IDs.
 telemetry:
-  lookback_days: 30
+  lookback_days: 30  # 1-90 days, shared by metrics and optional Log Analytics queries.
   kql_max_rows: 5  # Maximum rows in each API hotspot/latency result per workspace/table.
   kql_timeout_seconds: 30
 rules:

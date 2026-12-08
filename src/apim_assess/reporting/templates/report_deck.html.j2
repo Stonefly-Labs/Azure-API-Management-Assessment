@@ -312,7 +312,7 @@ svg text { fill: var(--cp-text); font-size: 15px; }
       {% endfor %}
     </article>
     <h2>{{ "%g" | format(telemetry_days) }}-Day Telemetry &amp; Trends</h2>
-    <p class="small muted">Saved window: {{ snapshot.telemetry_start.isoformat() }} to {{ snapshot.telemetry_end.isoformat() }}.
+    <p class="small muted">Requested telemetry window (UTC): {{ snapshot.telemetry_start.isoformat() }} to {{ snapshot.telemetry_end.isoformat() }}.
       Daily UTC rollups of observed hourly samples. Missing samples are not zero; partial-day totals are incomplete.
       Portfolio views overlay individual instances, never add overlapping splits. Use the legend buttons to toggle lines; exact values and coverage are in each data table.</p>
     <div class="grid g2">
@@ -361,7 +361,7 @@ svg text { fill: var(--cp-text); font-size: 15px; }
         {% if chart.notes %}<div class="trend-notes small muted">{% for note in chart.notes %}<p>{{ note }}</p>{% endfor %}</div>{% endif %}
         {% if chart.key == "latency" %}
           <details><summary>Optional KQL per-API latency supplement</summary>
-          <p class="small muted">Window aggregates of logged backend responses, bounded by configured KQL row limit. Workspaces/tables remain separate; these are not Azure Monitor time-series samples.</p>
+          <p class="small muted">Window aggregates of logged backend responses, bounded by configured KQL row limit. Workspaces/tables remain separate; these are not Azure Monitor time-series samples. A completed query does not prove full-window log retention or continuous logging.</p>
           {% for instance in scope.instances %}
             {% if instance.log_analytics %}{% for workspace in instance.log_analytics.workspaces %}
               <p class="small">{{ instance.name }} / {{ workspace.workspace }} / {{ workspace.table }}: {{ workspace.status }}</p>

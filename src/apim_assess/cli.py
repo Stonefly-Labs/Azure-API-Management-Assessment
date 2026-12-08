@@ -122,7 +122,7 @@ def collect_command(
     config: Annotated[Path | None, typer.Option("--config")] = None,
     env: Annotated[Profile | None, typer.Option("--env")] = None,
     metrics: Annotated[bool | None, typer.Option("--metrics/--no-metrics")] = None,
-    lookback_days: Annotated[int | None, typer.Option("--lookback-days", min=1, max=30)] = None,
+    lookback_days: Annotated[int | None, typer.Option("--lookback-days", min=1, max=90)] = None,
     output: Annotated[Path, typer.Option("--output")] = Path("output/snapshot.json"),
 ) -> None:
     """Collect sanitized APIM and enabled adjacent signals from explicit Azure targets."""
@@ -187,7 +187,7 @@ def assess_command(
     config: Annotated[Path | None, typer.Option("--config")] = None,
     env: Annotated[Profile | None, typer.Option("--env")] = None,
     metrics: Annotated[bool | None, typer.Option("--metrics/--no-metrics")] = None,
-    lookback_days: Annotated[int | None, typer.Option("--lookback-days", min=1, max=30)] = None,
+    lookback_days: Annotated[int | None, typer.Option("--lookback-days", min=1, max=90)] = None,
     output_dir: Annotated[Path, typer.Option("--output-dir")] = Path("output"),
     enrich_ai: Annotated[bool, typer.Option("--enrich-ai")] = False,
 ) -> None:
