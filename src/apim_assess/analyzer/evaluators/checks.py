@@ -34,7 +34,9 @@ Check = Callable[[Context], Evaluation]
 
 def result(outcome: Outcome, detail: str, source: str) -> Evaluation:
     return Evaluation(
-        outcome=outcome, summary=detail, evidence=[Evidence(source=source, detail=detail)]
+        outcome=outcome,
+        summary=detail,
+        evidence=[Evidence(source=source, detail=detail, outcome=outcome)],
     )
 
 
@@ -53,7 +55,10 @@ def combine(
         if "pass" in outcomes
         else "not_applicable"
     )
-    evidence = [evidence for _, evidence in observations]
+    evidence = [
+        evidence.model_copy(update={"outcome": observation})
+        for observation, evidence in observations
+    ]
     if not complete:
         evidence.append(
             Evidence(
@@ -62,6 +67,7 @@ def combine(
                     "Required inventory is incomplete; "
                     "absence and healthy coverage are not established."
                 ),
+                outcome="unknown",
             )
         )
     return Evaluation(outcome=outcome, summary=summary, evidence=evidence)

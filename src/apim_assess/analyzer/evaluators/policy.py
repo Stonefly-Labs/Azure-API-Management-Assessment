@@ -473,7 +473,20 @@ def evaluate(
                 detail += "; hardcoded_urls=" + ", ".join(url_locs)
             elif view.service_url_kind == "literal":
                 detail += "; hardcoded_urls=api.serviceUrl"
-        evidence.append(Evidence(source="effective_policy", detail=detail, api_path=view.api_path))
+        observed: Outcome = "fail" if state == "absent" else "pass" if state == "present" else state
+        if "Protocol outside HTTP policy coverage" in view.issues or (
+            check == "rate_limit"
+            and state == "unknown"
+            and instance.sku is not None
+            and instance.sku.name == "Consumption"
+            and any(node.tag == "rate-limit-by-key" for node in walk(view.sections["inbound"]))
+        ):
+            observed = "unsupported"
+        evidence.append(
+            Evidence(
+                source="effective_policy", detail=detail, api_path=view.api_path, outcome=observed
+            )
+        )
     complete = inventory_complete(instance.inventory)
     outcome: Outcome
     if "absent" in states:
@@ -525,6 +538,7 @@ def evaluate(
             Evidence(
                 source="collection_coverage",
                 detail="API, operation, product membership or workspace inventory is incomplete.",
+                outcome="unknown",
             )
         )
     return Evaluation(outcome=outcome, summary=label, evidence=evidence)

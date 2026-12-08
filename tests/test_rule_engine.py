@@ -3,7 +3,8 @@ from datetime import timedelta
 import pytest
 
 from apim_assess.analyzer.engine import ITERATION_2_IDS, SEED_IDS, analyze, load_rules, scores
-from apim_assess.models.findings import Finding
+from apim_assess.analyzer.evaluators.checks import combine
+from apim_assess.models.findings import Evidence, Finding
 from apim_assess.models.snapshot import MetricPoint, MetricSeries, Region, Sku, Snapshot
 
 
@@ -26,6 +27,20 @@ def test_seed_catalog_and_multi_instance_dispatch(snapshot: Snapshot) -> None:
         instance.resource_id for instance in snapshot.instances
     }
     assert next(score for score in assessment.pillar_scores if score.pillar == "OPS").score is None
+
+
+def test_combined_evidence_retains_individual_outcomes_and_marks_coverage_unknown():
+    clean = Evidence(source="clean", detail="same detail")
+    flagged = Evidence(source="flagged", detail="same detail")
+    evaluation = combine(
+        [("pass", clean), ("fail", flagged)],
+        complete=False,
+        summary="Mixed observations",
+    )
+    assert evaluation.outcome == "fail"
+    assert [item.outcome for item in evaluation.evidence] == ["pass", "fail", "unknown"]
+    assert evaluation.evidence[-1].source == "collection_coverage"
+    assert clean.outcome is None and flagged.outcome is None
 
 
 @pytest.mark.parametrize(

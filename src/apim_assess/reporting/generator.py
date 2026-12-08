@@ -24,6 +24,7 @@ from apim_assess.models.findings import (
     Evidence,
     Finding,
     McsbCoverage,
+    Outcome,
     PillarScore,
     PortfolioAssessment,
     Rule,
@@ -55,6 +56,7 @@ class FindingGroup(TypedDict):
 class EvidencePattern(TypedDict):
     detail: str
     items: list[Evidence]
+    outcome: Outcome | None
 
 
 class PolicySummary(TypedDict):
@@ -146,10 +148,19 @@ def group_findings(findings: list[Finding]) -> list[FindingGroup]:
 
 
 def evidence_patterns(evidence: list[Evidence]) -> list[EvidencePattern]:
-    grouped: dict[str, list[Evidence]] = defaultdict(list)
+    grouped: dict[tuple[Outcome | None, str], list[Evidence]] = defaultdict(list)
     for item in evidence:
-        grouped[item.detail].append(item)
-    return [{"detail": detail, "items": items} for detail, items in grouped.items()]
+        grouped[item.outcome, item.detail].append(item)
+    patterns: list[EvidencePattern] = [
+        {"detail": detail, "items": items, "outcome": outcome}
+        for (outcome, detail), items in grouped.items()
+    ]
+    return sorted(
+        patterns,
+        key=lambda pattern: (
+            OUTCOMES.index(pattern["outcome"]) if pattern["outcome"] is not None else len(OUTCOMES)
+        ),
+    )
 
 
 def policy_summary(rows: list[PolicyCoverage]) -> list[PolicySummary]:
