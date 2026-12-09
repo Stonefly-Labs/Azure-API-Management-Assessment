@@ -4,6 +4,8 @@ import subprocess
 from datetime import timedelta, timezone
 from html.parser import HTMLParser
 from pathlib import Path
+from urllib.parse import unquote
+from xml.etree import ElementTree
 
 import pytest
 
@@ -35,6 +37,7 @@ class ReportParser(HTMLParser):
         self.ids = []
         self.views = []
         self.rules = []
+        self.icons = []
 
     def handle_starttag(self, tag, attrs):
         attributes = dict(attrs)
@@ -44,6 +47,10 @@ class ReportParser(HTMLParser):
             self.views.append(attributes["data-view"])
         if "data-rule" in attributes:
             self.rules.append(attributes["data-rule"])
+        if tag == "link" and attributes.get("rel") == "icon":
+            self.icons.append(attributes)
+            if attributes.get("href", "").startswith("data:image/svg+xml,"):
+                return
         if tag in {"script", "link", "img", "iframe", "object"}:
             if attributes.get("src") or attributes.get("href") or attributes.get("data"):
                 self.external_runtime.append((tag, attrs))
@@ -71,6 +78,37 @@ def test_self_contained_multi_instance_deck(snapshot):
         assert result.rule.id in html
     assert "Not assessed; not a healthy score." in html
     assert "SYNTHETIC_PARTIAL_DATA" in html
+
+
+def test_favicon_is_embedded_svg_without_external_dependencies(snapshot):
+    parser = ReportParser()
+    parser.feed(render(snapshot, analyze(snapshot)))
+    assert len(parser.icons) == 1
+    icon = parser.icons[0]
+    assert icon["type"] == "image/svg+xml"
+    assert icon["href"].startswith("data:image/svg+xml,")
+    svg = ElementTree.fromstring(unquote(icon["href"].split(",", 1)[1]))
+    assert svg.tag == "{http://www.w3.org/2000/svg}svg"
+    assert svg.attrib["viewBox"] == "0 0 64 64"
+    assert svg.findall("{http://www.w3.org/2000/svg}path")
+    for element in svg.iter():
+        assert element.tag not in {
+            "{http://www.w3.org/2000/svg}script",
+            "{http://www.w3.org/2000/svg}foreignObject",
+            "{http://www.w3.org/2000/svg}image",
+        }
+        assert all(
+            not name.endswith("href") and not name.startswith("on") for name in element.attrib
+        )
+    assert "url(" not in "".join(svg.itertext())
+    assert parser.external_runtime == []
+
+
+@pytest.mark.parametrize("href", ["https://example.com/favicon.svg", "favicon.ico"])
+def test_report_parser_still_detects_external_favicons(href):
+    parser = ReportParser()
+    parser.feed(f'<link rel="icon" href="{href}">')
+    assert len(parser.external_runtime) == 1
 
 
 def test_untrusted_names_evidence_and_urls_are_safe(snapshot):
@@ -223,7 +261,7 @@ def test_evidence_grouping_uses_explicit_outcomes_and_preserves_legacy_context()
     assert Evidence.model_validate_json(evidence[0].model_dump_json()).outcome == "pass"
 
 
-def test_evidence_outcome_filters_in_a_real_browser(snapshot, tmp_path):
+def test_report_filters_and_embedded_favicon_in_a_real_browser(snapshot, tmp_path):
     browser = next(
         (
             candidate
@@ -281,6 +319,15 @@ def test_evidence_outcome_filters_in_a_real_browser(snapshot, tmp_path):
     ]
     original = assessment.model_dump_json()
     harness = (Path(__file__).parent / "fixtures" / "report_filters.js").read_text(encoding="utf-8")
+    harness += """
+      const favicon = new Image();
+      favicon.onload = () => {
+        if (favicon.naturalWidth > 0 && favicon.naturalHeight > 0) {
+          document.documentElement.dataset.faviconTests = "passed";
+        }
+      };
+      favicon.src = document.querySelector('link[rel="icon"]').href;
+    """
     html = render(snapshot, assessment).replace("</body>", f"<script>{harness}</script></body>")
     page = tmp_path / "evidence-filters.html"
     page.write_text(html, encoding="utf-8")
@@ -305,6 +352,7 @@ def test_evidence_outcome_filters_in_a_real_browser(snapshot, tmp_path):
         command, capture_output=True, encoding="utf-8", timeout=60, check=True
     )
     assert 'data-filter-tests="passed"' in completed.stdout, completed.stdout[:1500]
+    assert 'data-favicon-tests="passed"' in completed.stdout, completed.stdout[:1500]
     assert assessment.model_dump_json() == original
 
 

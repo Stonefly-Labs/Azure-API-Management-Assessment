@@ -2,6 +2,7 @@ from datetime import datetime
 from pathlib import Path
 from unittest.mock import AsyncMock
 
+import click
 import httpx
 import pytest
 from azure.core.credentials import AccessToken
@@ -329,8 +330,9 @@ def test_collection_cli_rejects_out_of_range_lookback_before_collection(monkeypa
 
     monkeypatch.setattr("apim_assess.cli.collect", forbidden)
     result = RUNNER.invoke(app, [command, "--lookback-days", str(days)])
-    assert result.exit_code == 2, result.output
-    assert "Invalid value" in result.output and "lookback-days" in result.output
+    output = click.unstyle(result.output)
+    assert result.exit_code == 2, output
+    assert "Invalid value" in output and "lookback-days" in output
 
 
 def test_no_readable_instance_saves_warning_snapshot_and_stops(snapshot, tmp_path, monkeypatch):

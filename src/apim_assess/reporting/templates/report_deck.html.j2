@@ -5,6 +5,18 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
 <title>API Management assessment</title>
+{% set favicon_svg -%}
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <style>:root{--cp-link:#0078d4;--cp-accent-fg:#ffffff;--cp-success:#16a34a}</style>
+  <rect x="2" y="2" width="60" height="60" rx="14" fill="var(--cp-link)"/>
+  <g fill="none" stroke="var(--cp-accent-fg)" stroke-width="5" stroke-linecap="round" stroke-linejoin="round">
+    <path d="m22 19-12 12 12 12m16-24 12 12-12 12m-3-26-8 28"/>
+  </g>
+  <circle cx="48" cy="48" r="14" fill="var(--cp-success)" stroke="var(--cp-accent-fg)" stroke-width="3"/>
+  <path d="m41 48 5 5 9-10" fill="none" stroke="var(--cp-accent-fg)" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>
+{%- endset %}
+<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,{{ favicon_svg | urlencode }}">
 <script>
   (() => {
     const param = new URLSearchParams(window.location.search).get("scoutTheme");
