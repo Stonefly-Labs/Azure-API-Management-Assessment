@@ -105,9 +105,17 @@ class Telemetry(Model):
     kql_timeout_seconds: int = Field(default=30, ge=1, le=180)
 
 
+class CollectionThrottling(Model):
+    max_concurrency: int = Field(default=6, ge=1, le=32)
+    min_request_interval_ms: int = Field(default=80, ge=0, le=5000)
+    instance_concurrency: int = Field(default=2, ge=1, le=16)
+    subresource_concurrency: int = Field(default=4, ge=1, le=16)
+
+
 class AssessmentConfig(Model):
     targets: Targets = Field(default_factory=Targets)
     env: Profile = "auto"
+    collection: CollectionThrottling = Field(default_factory=CollectionThrottling)
     modules: Modules = Field(default_factory=Modules)
     telemetry: Telemetry = Field(default_factory=Telemetry)
     rules: RuleSettings = Field(default_factory=RuleSettings)
