@@ -94,7 +94,8 @@ Unavailable signals become explicit coverage warnings.
 
 Use `--config assessment.yaml` for targets, module options, thresholds, severity
 overrides, and justified waivers. Start from
-[assessment.example.yaml](assessment.example.yaml).
+[assessment.example.yaml](assessment.example.yaml). Pass `--silent` (or `-s`) to
+suppress the console banner and progress output in scripts or CI pipelines.
 
 ### What gets saved?
 

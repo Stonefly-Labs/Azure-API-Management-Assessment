@@ -453,3 +453,87 @@ def test_rule_configuration_composes_and_replays_offline(snapshot, tmp_path, mon
     )
     assert result.exit_code == 0, result.output
     assert replay_html.read_bytes() == (composed / "apim-assessment-report.html").read_bytes()
+
+
+def test_cli_outputs_banner_and_stage_progress_unless_silent(snapshot, tmp_path, monkeypatch):
+    identifier = snapshot.instances[0].resource_id
+
+    def handler(request):
+        if request.url.path.endswith("/policyStates/latest/queryResults"):
+            return httpx.Response(200, json={"value": []})
+        if request.url.path.endswith("/metrics"):
+            return httpx.Response(200, json={"value": []})
+        if request.url.path.lower() == identifier.lower():
+            return httpx.Response(
+                200,
+                json={
+                    "id": identifier,
+                    "location": "eastus",
+                    "sku": {"name": "Developer", "capacity": 1},
+                    "zones": [],
+                    "properties": {
+                        "additionalLocations": [],
+                        "virtualNetworkType": "None",
+                        "publicNetworkAccess": "Enabled",
+                        "privateEndpointConnections": [],
+                    },
+                },
+            )
+        return httpx.Response(200, json={"value": []})
+
+    async def mocked_collect(config):
+        credential = AsyncMock()
+        credential.get_token.return_value = AccessToken("synthetic-token", 9999999999)
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+            collected = await collect(config, ArmReader(credential, client))
+            return collected.model_copy(
+                update={
+                    "collected_at": snapshot.collected_at,
+                    "telemetry_start": snapshot.telemetry_start,
+                    "telemetry_end": snapshot.telemetry_end,
+                }
+            )
+
+    monkeypatch.setattr("apim_assess.cli.collect", mocked_collect)
+    loud_dir = tmp_path / "loud"
+    result = RUNNER.invoke(
+        app,
+        ["assess", "--resource-id", identifier, "--output-dir", str(loud_dir)],
+    )
+    assert result.exit_code == 0, result.output
+    assert result.output.count("⚡ Azure API Management Well-Architected & MCSB Assessment") == 1
+    assert "🔭 Stage: Azure Discovery & Collection" in result.output
+    assert "🔍 Discovering APIM target instances..." in result.output
+    assert f"☁️  [{snapshot.instances[0].name}] Reading core APIM service" in result.output
+    assert f"✅ [{snapshot.instances[0].name}] Instance collection complete" in result.output
+    assert "🧠 Stage: Evaluating Well-Architected & MCSB rules" in result.output
+    assert "📊 Outcomes:" in result.output
+    assert "🏛️  Scores:" in result.output
+    assert "🎨 Stage: Rendering standalone HTML assessment report..." in result.output
+    assert "🚀 Saved " in result.output
+
+    silent_dir = tmp_path / "silent"
+    silent_result = RUNNER.invoke(
+        app,
+        ["assess", "--silent", "--resource-id", identifier, "--output-dir", str(silent_dir)],
+    )
+    assert silent_result.exit_code == 0, silent_result.output
+    assert silent_result.output == ""
+    assert (silent_dir / "findings.json").read_bytes() == (loud_dir / "findings.json").read_bytes()
+    assert (silent_dir / "apim-assessment-report.html").read_bytes() == (
+        loud_dir / "apim-assessment-report.html"
+    ).read_bytes()
+
+    top_level_silent = RUNNER.invoke(
+        app,
+        [
+            "--silent",
+            "analyze",
+            "--snapshot",
+            str(silent_dir / "snapshot.json"),
+            "--output",
+            str(tmp_path / "top_silent_findings.json"),
+        ],
+    )
+    assert top_level_silent.exit_code == 0, top_level_silent.output
+    assert top_level_silent.output == ""
