@@ -288,7 +288,7 @@ class SubresourceCollector:
         self.identifier = identifier
         self.warnings = warnings
         self.inventory = Inventory(gateway_api_version=GATEWAY_VERSION)
-        self.semaphore = asyncio.Semaphore(8)
+        self.semaphore = asyncio.Semaphore(4)
 
     def warn(self, path: str, code: str, *, policy: bool = False) -> None:
         self.warnings.append(

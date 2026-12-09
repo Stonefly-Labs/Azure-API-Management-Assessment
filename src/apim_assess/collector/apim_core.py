@@ -237,7 +237,7 @@ async def collect(config: AssessmentConfig, reader: ArmReader | None = None) -> 
     # Library credential diagnostics are replaced by structured, sanitized warnings.
     logging.getLogger("azure.identity").setLevel(logging.ERROR)
     async with DefaultAzureCredential() as credential, httpx.AsyncClient(timeout=30) as client:
-        return await _collect(config, ArmReader(credential, client))
+        return await _collect(config, ArmReader(credential, client, min_interval=0.08))
 
 
 async def _collect(config: AssessmentConfig, reader: ArmReader) -> Snapshot:
@@ -252,7 +252,7 @@ async def _collect(config: AssessmentConfig, reader: ArmReader) -> Snapshot:
         {*(identifier.split("/")[2] for identifier in identifiers), *config.targets.subscriptions},
         key=str.casefold,
     )
-    semaphore = asyncio.Semaphore(4)
+    semaphore = asyncio.Semaphore(2)
 
     async def one(identifier: str) -> Instance:
         async with semaphore:

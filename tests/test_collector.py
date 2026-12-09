@@ -597,6 +597,25 @@ def test_retries_are_bounded_and_do_not_expose_failures():
     assert all(call.args[0] <= 5 for call in sleep.call_args_list)
 
 
+def test_arm_reader_paces_concurrent_requests():
+    calls = []
+
+    def handler(request):
+        calls.append(request)
+        return httpx.Response(200, json={"ok": True})
+
+    async def run():
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+            reader = ArmReader(FakeCredential(), client, max_concurrency=2, min_interval=0.08)
+            await asyncio.gather(*(reader.get(ID) for _ in range(4)))
+
+    with patch("apim_assess.collector.client.asyncio.sleep", new_callable=AsyncMock) as sleep:
+        asyncio.run(run())
+    assert len(calls) == 4
+    assert len(sleep.call_args_list) >= 3
+    assert all(0 < call.args[0] <= 5 for call in sleep.call_args_list)
+
+
 def test_default_https_port_in_same_origin_pagination_is_supported():
     def handler(request):
         if request.url.params.get("page") == "2":
