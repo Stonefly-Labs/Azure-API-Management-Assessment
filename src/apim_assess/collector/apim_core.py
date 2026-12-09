@@ -3,6 +3,8 @@ from __future__ import annotations
 import asyncio
 import logging
 import re
+from collections.abc import Callable
+from contextvars import ContextVar
 from datetime import UTC, date, datetime, timedelta
 from typing import Literal
 from urllib.parse import quote
@@ -55,6 +57,15 @@ SAFE_CUSTOM_PROPERTIES = {
         )
     ),
 }
+progress_callback: ContextVar[Callable[[str, str], None] | None] = ContextVar(
+    "progress_callback", default=None
+)
+
+
+def _notify(kind: str, message: str) -> None:
+    callback = progress_callback.get()
+    if callback is not None:
+        callback(kind, message)
 
 
 class _Sku(BaseModel):
@@ -234,7 +245,9 @@ async def _collect(config: AssessmentConfig, reader: ArmReader) -> Snapshot:
     end = now.replace(minute=0, second=0, microsecond=0)
     start = end - timedelta(days=config.telemetry.lookback_days)
     warnings: list[CollectionWarning] = []
+    _notify("step", "🔍 Discovering APIM target instances...")
     identifiers = await discover(reader, config, warnings)
+    _notify("info", f"🎯 Discovered {len(identifiers)} APIM target instance(s).")
     upstream_scope = sorted(
         {*(identifier.split("/")[2] for identifier in identifiers), *config.targets.subscriptions},
         key=str.casefold,
@@ -243,6 +256,8 @@ async def _collect(config: AssessmentConfig, reader: ArmReader) -> Snapshot:
 
     async def one(identifier: str) -> Instance:
         async with semaphore:
+            name = identifier.rsplit("/", 1)[-1]
+            _notify("step", f"☁️  [{name}] Reading core APIM service & SKU metadata...")
             service: _Service | None = None
             body: object = None
             try:
@@ -285,10 +300,20 @@ async def _collect(config: AssessmentConfig, reader: ArmReader) -> Snapshot:
                         ),
                     )
                 )
+            if config.modules.metrics and service is not None:
+                _notify(
+                    "step",
+                    f"📈 [{name}] Collecting Azure Monitor metrics "
+                    f"({config.telemetry.lookback_days}d window)...",
+                )
             instance.metrics = await collect_metrics(
                 reader, instance, start, end, warnings, enabled=config.modules.metrics
             )
             if service is not None:
+                _notify(
+                    "step",
+                    f"📦 [{name}] Inspecting APIs, policies, backends, and portal status...",
+                )
                 collector = SubresourceCollector(reader, identifier, warnings)
                 instance.inventory = await collector.collect()
                 if instance.service_settings is not None:
@@ -298,6 +323,11 @@ async def _collect(config: AssessmentConfig, reader: ArmReader) -> Snapshot:
                         and instance.sku.name in {"Developer", "Basic", "Standard", "Premium"},
                         portal=instance.sku is not None and instance.sku.name != "Consumption",
                     )
+                if config.modules.networking:
+                    _notify(
+                        "step",
+                        f"🌐 [{name}] Checking VNet, NSG, and DNS networking posture...",
+                    )
                 instance.networking = await collect_networking(
                     reader,
                     instance,
@@ -305,12 +335,19 @@ async def _collect(config: AssessmentConfig, reader: ArmReader) -> Snapshot:
                     warnings,
                     enabled=config.modules.networking,
                 )
+                if config.modules.defender_policy:
+                    _notify(
+                        "step",
+                        f"🏛️  [{name}] Checking Azure Policy, Defender for APIs, and diagnostics...",
+                    )
                 instance.governance, links = await collect_governance(
                     reader,
                     instance,
                     warnings,
                     enabled=config.modules.defender_policy,
                 )
+                if config.modules.log_analytics_kql:
+                    _notify("step", f"📊 [{name}] Querying Log Analytics KQL telemetry...")
                 instance.log_analytics = await collect_logs(
                     reader,
                     instance,
@@ -321,6 +358,11 @@ async def _collect(config: AssessmentConfig, reader: ArmReader) -> Snapshot:
                     config.telemetry,
                     enabled=config.modules.log_analytics_kql,
                 )
+                if config.modules.afd.enabled or config.modules.appgw.enabled:
+                    _notify(
+                        "step",
+                        f"🛡️  [{name}] Probing upstream Front Door & Application Gateway WAF...",
+                    )
                 afd, appgw = await asyncio.gather(
                     collect_afd(
                         reader, instance, body, config.modules.afd, upstream_scope, warnings
@@ -330,6 +372,15 @@ async def _collect(config: AssessmentConfig, reader: ArmReader) -> Snapshot:
                     ),
                 )
                 instance.upstream = Upstream(afd=afd, appgw=appgw)
+                sku_label = instance.sku.name if instance.sku else "unknown SKU"
+                loc_label = instance.location or "unknown region"
+                _notify(
+                    "done",
+                    f"✅ [{name}] Instance collection complete "
+                    f"({sku_label}, {loc_label}, env={instance.environment}).",
+                )
+            else:
+                _notify("warn", f"⚠️  [{name}] Core service metadata unavailable.")
             return instance
 
     instances = await asyncio.gather(*(one(identifier) for identifier in identifiers))
