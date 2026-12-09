@@ -94,6 +94,70 @@ def _selected(ctx: Context, view: EffectivePolicy) -> tuple[set[str], list[SubRe
     return kinds or {"unknown"}, selected
 
 
+def _unknown_route_reasons(
+    ctx: Context, view: EffectivePolicy, selected: list[SubResource | None]
+) -> list[str]:
+    nodes = list(walk(view.sections["inbound"] + view.sections["backend"]))
+    reasons: list[str] = []
+    if any(
+        node.tag == "set-backend-service" and node.attributes.get("base-url") == REFERENCE
+        for node in nodes
+    ):
+        reasons.append(
+            "set-backend-service base-url uses a Named Value ({{...}}) whose value is not read"
+        )
+    if any(
+        node.tag == "set-backend-service" and node.attributes.get("base-url") == DYNAMIC
+        for node in nodes
+    ):
+        reasons.append("set-backend-service base-url uses a policy expression")
+    if any(
+        node.tag == "set-backend-service"
+        and "base-url" in node.attributes
+        and node.attributes.get("ai-backend-kind", "unknown") == "unknown"
+        and node.attributes.get("base-url") not in {REFERENCE, DYNAMIC}
+        for node in nodes
+    ):
+        reasons.append("set-backend-service base-url is non-literal or redacted")
+    if any(
+        node.tag == "set-backend-service"
+        and "base-url" not in node.attributes
+        and node.attributes.get("backend-id") in {None, DYNAMIC, REFERENCE, REDACTED}
+        for node in nodes
+    ):
+        reasons.append("set-backend-service backend-id is dynamic or unresolved")
+    if any(node.tag == "unrecognized-policy" for node in nodes):
+        reasons.append("policy contains an unrecognized tag")
+    if any(node.tag == "unresolved-policy" for node in nodes) or view.issues:
+        reasons.append("policy inheritance or fragment resolution is incomplete")
+    routes = _routes(view)
+    backends = {
+        (item.workspace, reference_id(item.name)): item for item in ctx.resources("backend")
+    }
+    by_id = {reference_id(item.resource_id.casefold()): item for item in ctx.resources("backend")}
+    backend_routes_ref = [
+        backends.get((workspace, route)) for workspace, route in routes if route.startswith("ref_")
+    ]
+    if any(item is None for item in backend_routes_ref) or any(
+        leaf is None or (leaf.metadata.ai_backend or "unknown") == "unknown"
+        for item in backend_routes_ref
+        if item
+        for leaf in _backend_leaves(item, by_id)
+    ):
+        reasons.append("referenced backend target URL is dynamic or unresolved")
+    apis = {item.path: item for item in ctx.resources("api")}
+    api = apis.get(view.api_path)
+    if (None, DYNAMIC) in routes and view.service_url_kind != "literal":
+        reasons.append("API serviceUrl is empty or non-literal")
+    elif (None, LITERAL_URL) in routes and (
+        api is None or (api.metadata.ai_backend or "unknown") == "unknown"
+    ):
+        reasons.append("API serviceUrl target could not be classified")
+    if not reasons:
+        reasons.append("effective backend route target could not be statically resolved")
+    return list(dict.fromkeys(reasons))
+
+
 def _token(node: PolicyNode) -> bool | None:
     if node.tag not in TOKEN_POLICIES:
         return False
@@ -179,6 +243,12 @@ def _pool(ctx: Context, selected: list[SubResource | None]) -> Outcome:
 def _ai(ctx: Context, check: str) -> Evaluation:
     observations: list[tuple[Outcome, Evidence]] = []
     backends_complete = ctx.complete("backends")
+    target_kinds = {"azure_openai"} if check in {"identity", "pool"} else AI_KINDS
+    target_label = "Azure OpenAI" if check in {"identity", "pool"} else "LLM"
+    all_apis: set[str] = set()
+    unknown_apis: set[str] = set()
+    has_target_endpoint = False
+    instance_route_reasons: list[str] = []
     for view in ctx.views:
         if (
             view.api_type in {"mcp", "a2a"}
@@ -195,7 +265,10 @@ def _ai(ctx: Context, check: str) -> Evaluation:
                 )
             )
             continue
+        all_apis.add(view.api_path)
         kinds, selected = _selected(ctx, view)
+        if kinds & target_kinds:
+            has_target_endpoint = True
         outcome: Outcome
         if kinds == {"other"}:
             outcome = "not_applicable"
@@ -271,6 +344,17 @@ def _ai(ctx: Context, check: str) -> Evaluation:
                 "not_applicable": "not_applicable",
             }
             outcome = outcomes[state]
+        reason_suffix = ""
+        if outcome == "unknown" and not (kinds & target_kinds):
+            unknown_apis.add(view.api_path)
+            route_reasons = _unknown_route_reasons(ctx, view, selected)
+            for item in route_reasons:
+                if item not in instance_route_reasons:
+                    instance_route_reasons.append(item)
+            reason_suffix = (
+                f"; reason=no recognized {target_label} endpoint detected, "
+                f"but {'; '.join(route_reasons)}"
+            )
         observations.append(
             (
                 outcome,
@@ -279,7 +363,7 @@ def _ai(ctx: Context, check: str) -> Evaluation:
                     detail=f"{view.operation_path or view.api_path}; "
                     f"context={view.product_path or 'non-product'}; "
                     f"detected_endpoint_kinds={','.join(sorted(kinds))}; {check}={outcome}; "
-                    f"referenced_backends={len(selected)}",
+                    f"referenced_backends={len(selected)}{reason_suffix}",
                     api_path=view.api_path,
                 ),
             )
@@ -306,11 +390,27 @@ def _ai(ctx: Context, check: str) -> Evaluation:
             "enablement, token accuracy or chargeback completeness."
         ),
     }
-    return combine(
+    complete = inventory_complete(ctx.instance.inventory) and backends_complete
+    evaluation = combine(
         observations,
-        complete=inventory_complete(ctx.instance.inventory) and backends_complete,
+        complete=complete,
         summary=summaries[check],
     )
+    if evaluation.outcome == "unknown" and not has_target_endpoint:
+        if unknown_apis and instance_route_reasons:
+            prefix = (
+                f"No recognized {target_label} endpoints were statically detected on this "
+                f"instance, but applicability could not be ruled out for "
+                f"{len(unknown_apis)} of {len(all_apis)} APIs "
+                f"({'; '.join(instance_route_reasons)}). "
+            )
+        else:
+            prefix = (
+                f"No recognized {target_label} endpoints were statically detected on this "
+                "instance, and incomplete inventory prevents ruling out applicability. "
+            )
+        evaluation.summary = prefix + summaries[check]
+    return evaluation
 
 
 def graphql(ctx: Context) -> Evaluation:

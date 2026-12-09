@@ -159,6 +159,30 @@ def test_ai_inheritance_fragments_and_final_routing(modern):
     assert finding(modern, "APIM-AIGW-001").result.outcome == "not_applicable"
 
 
+def test_ai_unknown_without_recognized_llm_explains_unresolved_route_reasons(modern):
+    instance = modern.instances[0]
+    instance.inventory.resources[0].metadata.ai_backend = "other"
+    put(
+        modern,
+        '<set-backend-service base-url="{{LogicAppBaseUrl}}"/>',
+        path="apis/model",
+    )
+    item = finding(modern, "APIM-AIGW-001")
+    assert item.result.outcome == "unknown"
+    assert (
+        "No recognized LLM endpoints were statically detected on this instance, "
+        "but applicability could not be ruled out for 1 of 1 APIs "
+        "(set-backend-service base-url uses a Named Value ({{...}}) whose value is not read)."
+        in item.result.summary
+    )
+    assert any(
+        "reason=no recognized LLM endpoint detected, "
+        "but set-backend-service base-url uses a Named Value ({{...}}) whose value is not read"
+        in ev.detail
+        for ev in item.result.evidence
+    )
+
+
 @pytest.mark.parametrize(
     ("policy", "outcome"),
     [
