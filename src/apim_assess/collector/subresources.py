@@ -282,13 +282,18 @@ def _gateway(props: dict[str, object], protocol: str) -> GatewayMetadata:
 
 class SubresourceCollector:
     def __init__(
-        self, reader: ArmReader, identifier: str, warnings: list[CollectionWarning]
+        self,
+        reader: ArmReader,
+        identifier: str,
+        warnings: list[CollectionWarning],
+        *,
+        concurrency: int = 4,
     ) -> None:
         self.reader = reader
         self.identifier = identifier
         self.warnings = warnings
         self.inventory = Inventory(gateway_api_version=GATEWAY_VERSION)
-        self.semaphore = asyncio.Semaphore(8)
+        self.semaphore = asyncio.Semaphore(max(1, concurrency))
 
     def warn(self, path: str, code: str, *, policy: bool = False) -> None:
         self.warnings.append(

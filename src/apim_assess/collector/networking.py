@@ -4,7 +4,7 @@ from ipaddress import ip_network
 from typing import Literal
 from urllib.parse import quote
 
-from pydantic import BaseModel, Field, ValidationError
+from pydantic import BaseModel, Field, ValidationError, field_validator
 
 from apim_assess.collector.client import ArmReader, AzureReadError, linked_resource
 from apim_assess.collector.sanitizer import reference_id
@@ -65,6 +65,11 @@ class _RuleProps(BaseModel):
     destinationAddressPrefixes: list[str] | None = None
     destinationPortRange: str | None = None
     destinationPortRanges: list[str] | None = None
+
+    @field_validator("access", "direction", "protocol", mode="before")
+    @classmethod
+    def _normalize_enum_case(cls, value: object) -> object:
+        return value.capitalize() if isinstance(value, str) and value != "*" else value
 
 
 class _Rule(BaseModel):

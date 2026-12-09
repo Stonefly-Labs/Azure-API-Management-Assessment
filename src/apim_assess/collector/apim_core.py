@@ -237,7 +237,15 @@ async def collect(config: AssessmentConfig, reader: ArmReader | None = None) -> 
     # Library credential diagnostics are replaced by structured, sanitized warnings.
     logging.getLogger("azure.identity").setLevel(logging.ERROR)
     async with DefaultAzureCredential() as credential, httpx.AsyncClient(timeout=30) as client:
-        return await _collect(config, ArmReader(credential, client))
+        return await _collect(
+            config,
+            ArmReader(
+                credential,
+                client,
+                max_concurrency=config.collection.max_concurrency,
+                min_interval=config.collection.min_request_interval_ms / 1000.0,
+            ),
+        )
 
 
 async def _collect(config: AssessmentConfig, reader: ArmReader) -> Snapshot:
@@ -252,7 +260,7 @@ async def _collect(config: AssessmentConfig, reader: ArmReader) -> Snapshot:
         {*(identifier.split("/")[2] for identifier in identifiers), *config.targets.subscriptions},
         key=str.casefold,
     )
-    semaphore = asyncio.Semaphore(4)
+    semaphore = asyncio.Semaphore(config.collection.instance_concurrency)
 
     async def one(identifier: str) -> Instance:
         async with semaphore:
@@ -314,7 +322,12 @@ async def _collect(config: AssessmentConfig, reader: ArmReader) -> Snapshot:
                     "step",
                     f"📦 [{name}] Inspecting APIs, policies, backends, and portal status...",
                 )
-                collector = SubresourceCollector(reader, identifier, warnings)
+                collector = SubresourceCollector(
+                    reader,
+                    identifier,
+                    warnings,
+                    concurrency=config.collection.subresource_concurrency,
+                )
                 instance.inventory = await collector.collect()
                 if instance.service_settings is not None:
                     await collector.settings(

@@ -7,6 +7,11 @@ targets:
   # ARM discovery is read-only and restricted to explicitly listed subscriptions.
   subscriptions: []
   resource_groups: []
+collection:
+  max_concurrency: 6  # Maximum total in-flight ARM requests across the run (1-32).
+  min_request_interval_ms: 80  # Minimum delay between outbound ARM requests in ms (0-5000).
+  instance_concurrency: 2  # Maximum APIM instances collected in parallel (1-16).
+  subresource_concurrency: 4  # Maximum subresource/policy workers per APIM instance (1-16).
 modules:
   metrics: true
   networking: true

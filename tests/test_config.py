@@ -21,6 +21,10 @@ def test_config_cli_precedence_and_per_instance_override(tmp_path):
     assert config.env == "non-prod"
     assert config.telemetry.lookback_days == 7
     assert config.modules.metrics is False
+    assert config.collection.max_concurrency == 6
+    assert config.collection.min_request_interval_ms == 80
+    assert config.collection.instance_concurrency == 2
+    assert config.collection.subresource_concurrency == 4
     assert project_service(ID, None, config).environment == "prod"
     override = load_config(path, [ID + "-other"], [], [], "prod", True, 14)
     assert override.targets.instances[0].resource_id == ID + "-other"
@@ -46,6 +50,24 @@ def test_telemetry_lookback_rejects_out_of_range_config_and_override(tmp_path, d
         load_config(path, [ID], [], [], None, None, None)
     with pytest.raises(ValidationError, match="lookback_days"):
         load_config(None, [ID], [], [], None, None, days)
+
+
+def test_collection_throttling_config_overrides_defaults_and_validates_bounds(tmp_path):
+    path = tmp_path / "assessment.yaml"
+    path.write_text(
+        "collection:\n"
+        "  max_concurrency: 8\n"
+        "  min_request_interval_ms: 120\n"
+        "  instance_concurrency: 1\n"
+        "  subresource_concurrency: 3\n"
+    )
+    config = load_config(path, [ID], [], [], None, None, None)
+    assert config.collection.max_concurrency == 8
+    assert config.collection.min_request_interval_ms == 120
+    assert config.collection.instance_concurrency == 1
+    assert config.collection.subresource_concurrency == 3
+    with pytest.raises(ValidationError, match="max_concurrency"):
+        AssessmentConfig.model_validate({"collection": {"max_concurrency": 0}})
 
 
 def test_cli_subscription_can_complete_configured_group_scope(tmp_path):

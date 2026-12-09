@@ -479,9 +479,9 @@ def test_linked_network_projection_excludes_raw_addresses_and_payloads(adjacent_
         elif path == nsg:
             props = {
                 "securityRules": [
-                    raw_nsg_rule(100, "ApiManagement", "3443"),
-                    raw_nsg_rule(110, "AzureLoadBalancer", "6390"),
-                    raw_nsg_rule(120, "0.0.0.0/0", "443"),
+                    raw_nsg_rule(100, "ApiManagement", "3443", protocol="TCP", access="ALLOW"),
+                    raw_nsg_rule(110, "AzureLoadBalancer", "6390", protocol="tcp"),
+                    raw_nsg_rule(120, "0.0.0.0/0", "443", protocol="TCP", direction="INBOUND"),
                 ],
                 "defaultSecurityRules": [raw_nsg_rule(65500, access="Deny")],
             }

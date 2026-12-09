@@ -34,11 +34,38 @@ def linked_resource(value: str, resource_type: str) -> str:
 
 
 class ArmReader:
-    def __init__(self, credential: AsyncTokenCredential, client: httpx.AsyncClient) -> None:
+    def __init__(
+        self,
+        credential: AsyncTokenCredential,
+        client: httpx.AsyncClient,
+        *,
+        max_concurrency: int = 6,
+        min_interval: float = 0.0,
+    ) -> None:
         self.credential = credential
         self.client = client
         self._token: AccessToken | None = None
         self._token_lock = asyncio.Lock()
+        self._request_semaphore = asyncio.Semaphore(max(1, max_concurrency))
+        self.min_interval = max(0.0, min_interval)
+        self._pace_lock = asyncio.Lock()
+        self._next_request_at = 0.0
+
+    async def _wait_for_slot(self) -> None:
+        if self.min_interval <= 0:
+            return
+        async with self._pace_lock:
+            now = time.monotonic()
+            wait = self._next_request_at - now
+            self._next_request_at = max(now, self._next_request_at) + self.min_interval
+        if wait > 0:
+            await asyncio.sleep(min(wait, 5.0))
+
+    async def _record_backoff(self, delay: float) -> None:
+        if self.min_interval <= 0:
+            return
+        async with self._pace_lock:
+            self._next_request_at = max(self._next_request_at, time.monotonic() + delay)
 
     async def _access_token(self) -> AccessToken:
         async with self._token_lock:
@@ -76,17 +103,21 @@ class ArmReader:
         try:
             token = await self._access_token()
             for attempt in range(3):
-                response = await self.client.request(
-                    method,
-                    url,
-                    params=params,
-                    headers={"Authorization": f"Bearer {token.token}"},
-                    follow_redirects=False,
-                    json=json_body,
-                )
+                async with self._request_semaphore:
+                    await self._wait_for_slot()
+                    response = await self.client.request(
+                        method,
+                        url,
+                        params=params,
+                        headers={"Authorization": f"Bearer {token.token}"},
+                        follow_redirects=False,
+                        json=json_body,
+                    )
                 if response.status_code in {429, 500, 502, 503, 504} and attempt < 2:
                     retry = response.headers.get("Retry-After", "")
-                    await asyncio.sleep(min(int(retry), 5) if retry.isdigit() else 2**attempt)
+                    delay = min(int(retry), 5) if retry.isdigit() else 2**attempt
+                    await self._record_backoff(delay)
+                    await asyncio.sleep(delay)
                     continue
                 if response.status_code != 200:
                     raise AzureReadError(f"HTTP_{response.status_code}")
