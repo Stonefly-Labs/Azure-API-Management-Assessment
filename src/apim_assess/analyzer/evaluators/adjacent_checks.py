@@ -347,6 +347,12 @@ def defender(ctx: Context) -> Evaluation:
     observations: list[tuple[Outcome, Evidence]] = []
     for api in ctx.resources("api"):
         outcome: Outcome
+        http_api = api.metadata.api_type == "http" or (
+            api.metadata.api_type is None
+            and api.metadata.protocols is not None
+            and bool(api.metadata.protocols)
+            and all(protocol in {"http", "https"} for protocol in api.metadata.protocols)
+        )
         if api.workspace or api.metadata.api_type in {
             "soap",
             "graphql",
@@ -355,7 +361,7 @@ def defender(ctx: Context) -> Evaluation:
             "grpc",
         }:
             outcome = "unsupported"
-        elif api.metadata.api_type != "http":
+        elif not http_api:
             outcome = "unknown"
         elif governance.defender_plan == "Free":
             outcome = "fail"

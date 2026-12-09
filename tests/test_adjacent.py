@@ -318,6 +318,12 @@ def test_defender_requires_plan_and_onboarding_and_supported_api_type(adjacent_s
     governance.defender_api_paths = ["apis/orders"]
     assert finding(adjacent_snapshot, "APIM-SEC-025").result.outcome == "pass"
     instance.inventory.resources[0].metadata.api_type = None
+    assert finding(adjacent_snapshot, "APIM-SEC-025").result.outcome == "pass"
+    governance.defender_api_paths = []
+    assert finding(adjacent_snapshot, "APIM-SEC-025").result.outcome == "fail"
+    instance.inventory.resources[0].metadata.protocols = None
+    assert finding(adjacent_snapshot, "APIM-SEC-025").result.outcome == "unknown"
+    instance.inventory.resources[0].metadata.protocols = ["wss"]
     assert finding(adjacent_snapshot, "APIM-SEC-025").result.outcome == "unknown"
     instance.inventory.resources[0].metadata.api_type = "soap"
     assert finding(adjacent_snapshot, "APIM-SEC-025").result.outcome == "unsupported"
