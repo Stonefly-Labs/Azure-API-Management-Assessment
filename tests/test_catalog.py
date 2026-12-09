@@ -306,6 +306,15 @@ def test_developer_portal_configuration(catalog_snapshot, signin, signup, entra,
     settings.portal_signup_enabled = signup
     settings.portal_entra_enabled = entra
     assert finding(catalog_snapshot, "APIM-SEC-022").result.outcome == outcome
+    settings.portal_published = True
+    assert finding(catalog_snapshot, "APIM-SEC-022").result.outcome == outcome
+    settings.portal_published = False
+    assert finding(catalog_snapshot, "APIM-SEC-022").result.outcome == "not_applicable"
+    settings.portal_published = None
+    catalog_snapshot.instances[0].inventory.collections["portalRevisions"] = CollectionCoverage(
+        status="unavailable"
+    )
+    assert finding(catalog_snapshot, "APIM-SEC-022").result.outcome == "unknown"
     settings.portal_enabled = False
     assert finding(catalog_snapshot, "APIM-SEC-022").result.outcome == "not_applicable"
 

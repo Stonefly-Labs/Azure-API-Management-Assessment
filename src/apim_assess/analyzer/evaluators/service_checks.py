@@ -461,6 +461,22 @@ def portal(ctx: Context) -> Evaluation:
             "Managed developer portal is explicitly disabled.",
             "ARM developerPortalStatus",
         )
+    if settings and settings.portal_published is False:
+        return result(
+            "not_applicable",
+            "Managed developer portal has no published revision.",
+            "ARM portalRevisions",
+        )
+    revisions_coverage = (
+        instance.inventory.collections.get("portalRevisions") if instance.inventory else None
+    )
+    if revisions_coverage and revisions_coverage.status != "complete":
+        return result(
+            "unknown",
+            "Developer portal publish status is unavailable because "
+            "portalRevisions collection was incomplete.",
+            "ARM portalRevisions",
+        )
     signin = settings.portal_signin_required if settings else None
     signup = settings.portal_signup_enabled if settings else None
     entra = settings.portal_entra_enabled if settings else None
@@ -476,7 +492,7 @@ def portal(ctx: Context) -> Evaluation:
         f"require_signin={signin}; signup_enabled={signup}; Entra_provider={entra}. "
         "Portal authentication is separate from API caller validation; "
         "delegated registrations need review.",
-        "ARM portalconfigs/default / portalsettings/signup / identityProviders",
+        "ARM portalRevisions / portalconfigs/default / portalsettings/signup / identityProviders",
     )
 
 

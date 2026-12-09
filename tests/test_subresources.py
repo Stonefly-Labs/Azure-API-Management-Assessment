@@ -165,6 +165,15 @@ def handler(request):
             entity("workspaces/team/apis/workspace/operations/get", method="GET"),
         ],
         "policyFragments": [entity("policyFragments/auth")],
+        "portalRevisions": [
+            entity(
+                "portalRevisions/rev-1",
+                status="completed",
+                isCurrent=True,
+                description=SECRET,
+                statusDetails=SECRET,
+            )
+        ],
     }
     if path == "apis" and request.url.params.get("page") == "2":
         return httpx.Response(
@@ -252,6 +261,7 @@ def test_paginated_all_kinds_workspace_policies_and_safe_metadata_projection():
     settings = snapshot.instances[0].service_settings
     assert str(settings.minimum_api_version) == "2021-08-01"
     assert settings.certificates[0].source == "KeyVault"
+    assert settings.portal_published is True
     assert settings.portal_signin_required is True
     assert settings.portal_signup_enabled is False
     assert settings.management_api_enabled is False
@@ -341,6 +351,55 @@ def test_permission_missing_fragment_and_linked_policy_gaps_are_explicit(path, r
     assert SECRET not in snapshot.model_dump_json()
     rows = [row for row in analyze(snapshot).policy_coverage if row.api_path == "apis/orders"]
     assert all(row.jwt == "unknown" for row in rows)
+
+
+@pytest.mark.parametrize(
+    ("revisions", "expected_published", "expected_outcome"),
+    [
+        ([], False, "not_applicable"),
+        (
+            [entity("portalRevisions/rev-1", status="completed", isCurrent=False)],
+            False,
+            "not_applicable",
+        ),
+        (
+            [entity("portalRevisions/rev-1", status="publishing", isCurrent=True)],
+            False,
+            "not_applicable",
+        ),
+        (
+            [entity("portalRevisions/rev-1", status="completed", isCurrent=True)],
+            True,
+            "pass",
+        ),
+        (
+            [entity("portalRevisions/rev-1", status="invalid", isCurrent=True)],
+            None,
+            "unknown",
+        ),
+    ],
+)
+def test_portal_revisions_distinguish_unpublished_published_and_invalid_metadata(
+    revisions, expected_published, expected_outcome
+):
+    def route(request):
+        if request.url.path == ID + "/portalRevisions":
+            return httpx.Response(200, json={"value": revisions})
+        return handler(request)
+
+    snapshot = asyncio.run(collection(route))
+    settings = snapshot.instances[0].service_settings
+    assert settings.portal_published is expected_published
+    assessment = analyze(snapshot)
+    finding = next(item for item in assessment.findings if item.rule.id == "APIM-SEC-022")
+    assert finding.result.outcome == expected_outcome
+    if expected_published is None:
+        assert snapshot.instances[0].inventory.collections["portalRevisions"].status == "partial"
+        assert any(
+            warning.code == "INCOMPLETE_METADATA" and "portalRevisions" in warning.message
+            for warning in snapshot.collection_warnings
+        )
+    assert SECRET not in snapshot.model_dump_json()
 
 
 def test_local_policy_404_is_absence_not_permission_or_list_success():

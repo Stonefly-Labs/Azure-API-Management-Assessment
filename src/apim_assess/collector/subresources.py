@@ -326,6 +326,24 @@ class SubresourceCollector:
         if classic:
             settings.management_api_enabled = await self.setting("tenant/access", "enabled")
         if portal and settings.portal_enabled is not False:
+            revisions = await self.listing("portalRevisions")
+            if self.inventory.collections["portalRevisions"].status == "complete":
+                statuses = [
+                    (entity.properties.get("status"), entity.properties.get("isCurrent"))
+                    for entity in revisions
+                ]
+                if all(
+                    isinstance(status, str)
+                    and status in {"pending", "publishing", "completed", "failed"}
+                    and isinstance(is_current, bool)
+                    for status, is_current in statuses
+                ):
+                    settings.portal_published = any(
+                        status == "completed" and is_current for status, is_current in statuses
+                    )
+                else:
+                    self.inventory.collections["portalRevisions"].status = "partial"
+                    self.warn("portalRevisions", "INCOMPLETE_METADATA")
             settings.portal_signin_required = await self.setting(
                 "portalconfigs/default", "signin", "require"
             )

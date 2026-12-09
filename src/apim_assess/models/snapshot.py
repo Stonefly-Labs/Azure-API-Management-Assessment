@@ -142,10 +142,18 @@ class ServiceSettings(Model):
     minimum_api_version: date | None = None
     certificates: list[HostCertificate] | None = None
     portal_enabled: bool | None = None
+    portal_published: bool | None = None
     portal_signin_required: bool | None = None
     portal_signup_enabled: bool | None = None
     portal_entra_enabled: bool | None = None
     management_api_enabled: bool | None = None
+
+    @model_serializer(mode="wrap")
+    def serialize(self, handler: SerializerFunctionWrapHandler) -> dict[str, object]:
+        data: dict[str, object] = handler(self)
+        if self.portal_published is None:
+            data.pop("portal_published", None)
+        return data
 
 
 class Instance(Model):

@@ -180,14 +180,15 @@
   severity: Medium
   non_prod_severity: Low
   evaluator: developer_portal
-  applicability: Enabled managed developer portals; Consumption unsupported and explicitly disabled portals not applicable.
-  required_signals: [portalconfigs.signin.require, portalsettings.signup.enabled, identityProviders.type]
-  description: Require sign-in and either disabled sign-up or a configured Entra provider. This is separate from API caller authorization and delegated registration safety.
+  applicability: Enabled and published managed developer portals; Consumption unsupported and explicitly disabled or unpublished portals not applicable.
+  required_signals: [portalRevisions.status, portalRevisions.isCurrent, portalconfigs.signin.require, portalsettings.signup.enabled, identityProviders.type]
+  description: Require sign-in and either disabled sign-up or a configured Entra provider on published portals. This is separate from API caller authorization and delegated registration safety.
   business_impact: Portal contents and registration paths can be exposed to unintended users.
   remediation: Require sign-in, prefer Microsoft Entra ID, disable unnecessary sign-up and separately review delegated registration and network access.
   references:
     - https://learn.microsoft.com/en-us/azure/api-management/secure-developer-portal-access
     - https://learn.microsoft.com/en-us/rest/api/apimanagement/portal-config/get?view=rest-apimanagement-2024-05-01
+    - https://learn.microsoft.com/en-us/rest/api/apimanagement/portal-revision/list-by-service?view=rest-apimanagement-2024-05-01
 - id: APIM-SEC-023
   title: Production request-tracing exposure cannot be inferred from diagnostics
   pillar: SEC
