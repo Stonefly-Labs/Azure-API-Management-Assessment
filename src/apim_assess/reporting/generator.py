@@ -25,6 +25,7 @@ from apim_assess.models.findings import (
     Finding,
     McsbCoverage,
     Outcome,
+    Pillar,
     PillarScore,
     PortfolioAssessment,
     Rule,
@@ -36,6 +37,13 @@ from apim_assess.reporting.trends import telemetry_charts
 
 OUTCOMES = ("fail", "unknown", "unsupported", "pass", "waived", "not_applicable")
 SEVERITIES = ("Critical", "High", "Medium", "Low", "Advisory")
+PILLAR_NAMES: dict[Pillar, str] = {
+    "REL": "Reliability",
+    "SEC": "Security",
+    "COST": "Cost Optimization",
+    "OPS": "Operational Excellence",
+    "PERF": "Performance Efficiency",
+}
 POLICY_CONTROLS = {
     "authentication": "Caller authentication",
     "jwt": "JWT / Entra",
@@ -430,6 +438,7 @@ def render(snapshot: Snapshot, assessment: PortfolioAssessment) -> str:
         identities=identities,
         outcomes=OUTCOMES,
         severities=SEVERITIES,
+        pillar_names=PILLAR_NAMES,
         policy_controls=POLICY_CONTROLS,
         group_findings=group_findings,
         evidence_patterns=evidence_patterns,

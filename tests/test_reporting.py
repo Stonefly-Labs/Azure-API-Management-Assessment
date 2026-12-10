@@ -76,8 +76,58 @@ def test_self_contained_multi_instance_deck(snapshot):
         assert instance.resource_id in html
     for result in assessment.findings:
         assert result.rule.id in html
+    assert "<h2>Well Architected pillar health</h2>" in html
+    assert "<h2>Pillar health</h2>" not in html
+    for code, label in (
+        ("REL", "Reliability"),
+        ("SEC", "Security"),
+        ("COST", "Cost Optimization"),
+        ("OPS", "Operational Excellence"),
+        ("PERF", "Performance Efficiency"),
+    ):
+        assert f'data-pillar="{code}">{label}</button>' in html
+    assert '<div class="ring ring-na" style="--p: 0"><strong>N/A</strong></div>' in html
+    for score in assessment.pillar_scores:
+        if score.score is not None:
+            expected_tone = (
+                "ring-pass"
+                if score.score >= 80
+                else "ring-warning"
+                if score.score >= 50
+                else "ring-fail"
+            )
+            assert (
+                f'<div class="ring {expected_tone}" style="--p: {score.score}">'
+                f"<strong>{score.score}</strong></div>"
+            ) in html
     assert "Not assessed; not a healthy score." in html
     assert "SYNTHETIC_PARTIAL_DATA" in html
+
+
+def test_pillar_ring_colors_match_score_thresholds(snapshot):
+    from apim_assess.analyzer.engine import mcsb_coverage, mcsb_score, scores
+
+    assessment = analyze(snapshot)
+    ops_rules = sorted({f.rule.id for f in assessment.findings if f.rule.pillar == "OPS"})
+    for finding in assessment.findings:
+        if finding.rule.pillar == "REL":
+            finding.result.outcome = "pass"
+        elif finding.rule.pillar == "OPS":
+            if finding.rule.id == ops_rules[0]:
+                finding.result.outcome = "pass"
+            elif finding.rule.id == ops_rules[1]:
+                finding.result.outcome = "fail"
+            else:
+                finding.result.outcome = "not_applicable"
+        elif finding.rule.pillar == "COST":
+            finding.result.outcome = "fail"
+    assessment.pillar_scores = scores(assessment.findings)
+    assessment.mcsb_coverage = mcsb_coverage(assessment.findings)
+    assessment.mcsb_assessed_score = mcsb_score(assessment.mcsb_coverage)
+    html = render(snapshot, assessment)
+    assert '<div class="ring ring-pass" style="--p: 100.0"><strong>100.0</strong></div>' in html
+    assert "ring-warning" in html
+    assert '<div class="ring ring-fail" style="--p: 0.0"><strong>0.0</strong></div>' in html
 
 
 def test_favicon_is_embedded_svg_without_external_dependencies(snapshot):
@@ -181,7 +231,16 @@ def test_focused_report_groups_each_rule_and_preserves_artifacts(snapshot):
     html = render(snapshot, assessment)
     parser = ReportParser()
     parser.feed(html)
-    assert parser.views == ["overview", "findings", "gaps", "roadmap", "mcsb", "policy", "method"]
+    assert parser.views == [
+        "overview",
+        "findings",
+        "gaps",
+        "roadmap",
+        "mcsb",
+        "policy",
+        "method",
+        "notes",
+    ]
     assert len(parser.ids) == len(set(parser.ids))
     for rule in {finding.rule.id for finding in assessment.findings}:
         assert parser.rules.count(rule) == len(snapshot.instances) + 1
