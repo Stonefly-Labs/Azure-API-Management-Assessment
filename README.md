@@ -1,29 +1,36 @@
-# apim-assess
+# apim-assess 🔍⚡
 
-**Understand the configuration, risks, and assessment coverage of your Azure API
-Management gateways.** Run a read-only assessment from the CLI or through a local
-MCP server, then explore the results in a self-contained HTML report.
+> **A read-only Azure API Management assessment toolkit** for security, reliability,
+> cost, operations, and performance reviews - with deterministic findings and an
+> interactive standalone report.
 
-`apim-assess` assesses one or many instances with 55 deterministic rules across
-the five Azure Well-Architected pillars and selected Microsoft Cloud Security
-Benchmark mappings. It inspects effective policies, networking, telemetry,
-governance, and supported AI/MCP/A2A gateway configuration. Findings are
-configuration assessments, not runtime security certification or complete MCSB
-compliance.
+![Read-only assessment pipeline: collect Azure signals, analyze with deterministic rules, and report as standalone HTML.](docs/assets/assessment-overview.svg)
 
-## Start here
+`apim-assess` exists to answer one practical question: **"How healthy and
+well-architected is my APIM estate, based on what is actually configured?"**
 
-| You want to... | Use |
-|---|---|
-| Try it without Azure access | [Offline quickstart](#try-an-offline-assessment) |
-| Assess your gateways | [Live assessment](#assess-your-azure-gateways) |
-| Drive it from Copilot or Claude | [Local MCP server](#use-it-through-copilot-or-claude) |
-| Run without installing Python on your host | [Containers](#run-in-a-container) |
-| Understand a rule or a coverage gap | [Assessment reference](docs/assessment-reference.md) |
+It evaluates explicit APIM targets against deterministic rules aligned to:
 
-## Install
+- 🏛️ Azure Well-Architected pillars (REL, SEC, COST, OPS, PERF)
+- 🛡️ selected Microsoft Cloud Security Benchmark mappings
+- 🌐 effective policy, networking, telemetry, governance, and supported AI/MCP/A2A gateway configuration signals
 
-Requires Python 3.11+. Run these commands from a source checkout:
+## ✨ Why this project exists
+
+APIM environments often accumulate policy fragments, network exceptions, and
+telemetry blind spots over time. `apim-assess` provides:
+
+- **Repeatable assessments** for one or many APIM instances
+- **Portable artifacts** (`snapshot.json`, `findings.json`, HTML report)
+- **Offline re-analysis/reporting** from saved artifacts
+- **Coverage transparency** (unknown/unsupported/not-applicable/waived are explicit)
+
+It is a **configuration assessment tool**, not a runtime attack simulation, not
+continuous threat monitoring, and not a complete MCSB compliance certification.
+
+## 🚀 Quick start
+
+### 1) Install from source
 
 ```powershell
 python -m venv .venv
@@ -31,19 +38,13 @@ python -m venv .venv
 .\.venv\Scripts\apim-assess --help
 ```
 
-Installation is currently source-based; PyPI publication is not configured.
-The application wheel is Python; its C# policy parser uses native Tree-sitter
-dependencies installed by pip (platform wheels where available). On Windows,
-`apim-assess.exe` is the installer-generated Python command launcher, not a
-compiled assessment binary.
+Need local MCP server support? Install with:
 
-Install `".[mcp]"` instead of `.` if you want the optional local MCP interface.
-Contributor dependencies are separate: see [Development](#development).
+```powershell
+.\.venv\Scripts\python -m pip install ".[mcp]"
+```
 
-## Try an offline assessment
-
-No Azure login or network access is needed. The sample contains three synthetic
-instances and intentionally includes failures and missing evidence.
+### 2) Try offline mode first (no Azure required)
 
 ```powershell
 .\.venv\Scripts\apim-assess analyze `
@@ -58,14 +59,7 @@ instances and intentionally includes failures and missing evidence.
 Start-Process .\output\apim-assessment-report.html
 ```
 
-The report includes findings, verification gaps, pillar scores, MCSB mappings,
-policy coverage, and telemetry trends where evidence is available. Its CSS,
-JavaScript, and charts are embedded: no CDN or external runtime assets.
-
-## Assess your Azure gateways
-
-Collection uses `DefaultAzureCredential`. For local use, Azure CLI login is one
-supported option. Supply an authorized, explicit APIM resource ID:
+### 3) Run a live assessment
 
 ```powershell
 az login
@@ -76,176 +70,153 @@ az login
   --output-dir output
 ```
 
-Use `--env prod` for a production gateway, regardless of its SKU. Omit it to use
-the default `auto` classification, or specify per-instance profiles in config.
-Repeat `--resource-id` for multiple instances. Scoped discovery is also available:
+## 🧭 How it works
+
+```mermaid
+flowchart LR
+  A[collect<br/>Azure read-only discovery] --> B[snapshot.json<br/>sanitized data]
+  B --> C[analyze<br/>deterministic rule engine]
+  C --> D[findings.json<br/>scored findings + evidence]
+  D --> E[report<br/>self-contained renderer]
+  E --> F[apim-assessment-report.html<br/>interactive readout]
+```
+
+### Artifact model
+
+| Artifact | Produced by | Purpose |
+|---|---|---|
+| `snapshot.json` | `collect` / `assess` | Sanitized raw signals + collection warnings |
+| `findings.json` | `analyze` / `assess` | Rule outcomes, evidence, scores, settings |
+| `apim-assessment-report.html` | `report` / `assess` | Shareable standalone report (inline assets) |
+
+## 🛠️ CLI modes and when to use them
+
+| Command | Use when | Azure access required |
+|---|---|---|
+| `collect` | You want fresh sanitized discovery output only | ✅ Yes |
+| `analyze` | You already have `snapshot.json` and want findings offline | ❌ No |
+| `report` | You already have snapshot + findings and want HTML | ❌ No |
+| `assess` | You want end-to-end execution in one command | ✅ Yes |
+| `mcp` | You want to run the engine via Copilot/Claude over stdio | Depends on requested tool |
+
+### Minimal command examples
 
 ```powershell
-.\.venv\Scripts\apim-assess assess `
-  --subscriptions "<subscription-id>" `
-  --resource-groups "<resource-group>" `
-  --output-dir output
+# collect only
+.\.venv\Scripts\apim-assess collect --resource-id "<apim-resource-id>" --output output\snapshot.json
+
+# analyze only
+.\.venv\Scripts\apim-assess analyze --snapshot output\snapshot.json --output output\findings.json
+
+# report only
+.\.venv\Scripts\apim-assess report --snapshot output\snapshot.json --findings output\findings.json --output output\report.html
+
+# all-in-one
+.\.venv\Scripts\apim-assess assess --resource-id "<apim-resource-id>" --output-dir output
 ```
 
-The tool does not enumerate every subscription in your account. APIM read
-permissions are required; optional networking, governance, upstream WAF and
-Log Analytics signals need their corresponding read/query permissions.
-Unavailable signals become explicit coverage warnings.
+Use `--silent` (or `-s`) in automation to suppress banner/progress output.
 
-Use `--config assessment.yaml` for targets, module options, thresholds, severity
-overrides, and justified waivers. Start from
-[assessment.example.yaml](assessment.example.yaml). Pass `--silent` (or `-s`) to
-suppress the console banner and progress output in scripts or CI pipelines.
+## ⚙️ Configuration guide
 
-### What gets saved?
+Start from [`assessment.example.yaml`](assessment.example.yaml). Key sections:
 
-```text
-collect -> snapshot.json -> analyze -> findings.json -> report -> HTML
+```yaml
+env: auto
+targets:
+  instances:
+    - resource_id: /subscriptions/<sub>/resourceGroups/<rg>/providers/Microsoft.ApiManagement/service/<name>
+      env: non-prod
+  subscriptions: []
+  resource_groups: []
+
+modules:
+  metrics: true
+  networking: true
+  defender_policy: true
+  log_analytics_kql: false
+  afd:
+    enabled: false
+    auto_discover: true
+    resource_ids: []
+  appgw:
+    enabled: false
+    auto_discover: true
+    resource_ids: []
+
+telemetry:
+  lookback_days: 30
+
+rules:
+  waivers: []
+  severity_overrides: {}
+  thresholds:
+    cert_expiry_days: 30
+    backend_latency_ms: 2000
 ```
 
-`assess` composes these same stages. Saved snapshots and findings can be analyzed
-and reported offline; reporting does not recollect Azure configuration.
+### Configuration concepts
 
-- `snapshot.json`: sanitized configuration, inventory, telemetry, and warnings.
-- `findings.json`: deterministic rule results, evidence, scores, and settings.
-- `apim-assessment-report.html`: the interactive readout.
+- 🎯 **Targets are explicit**: no "scan all subscriptions" behavior.
+- 🔌 **Modules are opt-in where needed**: App Gateway / AFD evaluation is disabled by default.
+- 🧪 **Rule tuning is first-class**: thresholds + severity overrides + documented waivers.
+- 🔐 **AI enrichment is optional**: enabled only when configured and explicitly requested with `--enrich-ai`.
 
-No Azure resources are changed. Collection does not retrieve subscription keys,
-secret values, or private certificate payloads. Do not commit live artifacts.
-Review coverage alongside scores: unknown, unsupported, waived, and not-applicable
-checks do not count as passes. Assessment failures do not themselves cause a
-nonzero CLI exit; invalid inputs or unusable collection do.
+For detailed semantics, see [docs/assessment-reference.md](docs/assessment-reference.md).
 
-## Use it through Copilot or Claude
+## 🤖 MCP mode (Copilot/Claude)
 
-The local MCP server exposes the assessment engine to agent clients over
-**stdio**. It is separate from the assessment's ability to inspect MCP/A2A APIs
-hosted in Azure API Management.
-
-Install the optional dependencies and create an artifact workspace:
+Run as a local stdio MCP server:
 
 ```powershell
 .\.venv\Scripts\python -m pip install ".[mcp]"
 New-Item -ItemType Directory -Force .\output
-$cli = (Resolve-Path .\.venv\Scripts\apim-assess.exe).Path
-$workspace = (Resolve-Path .\output).Path
-
-copilot mcp add apim-assess -- $cli mcp --workspace $workspace
+.\.venv\Scripts\apim-assess mcp --workspace .\output
 ```
 
-For Claude Code, use:
+Core MCP tools:
 
-```powershell
-claude mcp add --transport stdio apim-assess -- $cli mcp --workspace $workspace
-```
+- `collect`, `analyze`, `report`, `assess`
+- `get_job_status`, `get_job_result`, `cancel_job`
+- `query_findings`, `explain_rule`
 
-The client launches and owns the server process; no listening port is needed.
-The standalone command is `apim-assess mcp --workspace <existing-directory>`.
-For Copilot workspace configuration, the equivalent `.mcp.json` entry is:
+See the full MCP setup, limits, lifecycle, and troubleshooting guide in
+[docs/mcp.md](docs/mcp.md).
 
-```json
-{
-  "mcpServers": {
-    "apim-assess": {
-      "type": "local",
-      "command": "C:\\path\\apim-assess\\.venv\\Scripts\\apim-assess.exe",
-      "args": ["mcp", "--workspace", "C:\\path\\apim-workspace"],
-      "tools": ["*"]
-    }
-  }
-}
-```
+## 🐳 Container modes
 
-Replace the example paths with absolute paths on your machine. The workspace
-must exist. On Linux/macOS, use your installed `apim-assess` launcher instead.
-
-### MCP tools
-
-| Tool | Purpose |
-|---|---|
-| `collect` | Collect a sanitized snapshot from explicit Azure targets |
-| `analyze` | Analyze a saved snapshot offline |
-| `report` | Render matching saved artifacts to HTML |
-| `assess` | Run collect, analyze, and report |
-| `get_job_status` | Inspect job state, stage, and diagnostics |
-| `get_job_result` | Get terminal output references, counts, scores, and warnings |
-| `cancel_job` | Stop a running owned worker |
-| `query_findings` | Filter and paginate findings, evidence, gaps, and waivers |
-| `explain_rule` | Read catalog applicability, impact, remediation, and references |
-
-Pipeline tools return a **job ID**. Poll status, then fetch the result.
-One pipeline runs at a time; additional starts return `BUSY`. Job IDs are
-process-scoped, while completed files persist in `runs\<job-id>\`.
-Inputs and outputs stay within the configured workspace.
-
-Try: **"Assess this APIM resource ID, wait for the job, show High/Critical
-failures separately from unknowns, and generate the report."**
-
-Or copy the sample snapshot into your workspace and ask:
-**"Analyze snapshot.json and explain its security findings."**
-
-The server never remediates resources or makes model-enrichment calls. Copilot CLI
-and Claude Code tool use has been verified natively and through Docker, along
-with live native/container assessments and saved-login reuse in a fresh container.
-Iteration 11 is in [PR #15](https://github.com/Stonefly-Labs/Azure-API-Management-Assessment/pull/15).
-See [MCP setup and behavior](docs/mcp.md) for complete configuration, limits,
-errors, authentication, and client support details.
-
-## Run in a container
-
-There are **two different images**:
-
-| Build | Use | Authentication |
+| Dockerfile | Best for | Notes |
 |---|---|---|
-| `Dockerfile` | Lean CLI, including offline analysis/reporting | Supported workload/environment credentials; Azure CLI is not installed |
-| `Dockerfile.mcp` | Local MCP with Python and Azure CLI included | Separate container login and persistent Azure CLI cache, or supported workload credentials |
-
-Build and inspect the lean CLI:
+| `Dockerfile` | Lean CLI and offline workflows | No Azure CLI inside image |
+| `Dockerfile.mcp` | MCP runtime + Azure CLI login flow | Uses separate container auth/cache |
 
 ```powershell
 docker build --tag apim-assess:local .
 docker run --rm --network none apim-assess:local --help
 ```
 
-Build the MCP image and perform its initial login:
+## 🗂️ Repository structure
 
-```powershell
-docker build --file Dockerfile.mcp --tag apim-assess:mcp .
-docker run --rm -it --entrypoint az `
-  --mount "type=volume,source=apim-assess-azure,target=/home/assessor/.azure" `
-  apim-assess:mcp login --use-device-code --tenant "<tenant-id>"
+```text
+.
+|- src/apim_assess/         # CLI, collection, analysis, reporting, MCP server
+|- tests/                   # unit/integration tests and fixtures
+|- docs/                    # scope, plan, MCP guide, assessment reference
+|- scripts/                 # helper scripts and smoke tooling
+|- infra/                   # validation lab infrastructure (Bicep)
+|- assessment.example.yaml  # baseline configuration template
+|- Dockerfile               # lean CLI container
+|- Dockerfile.mcp           # MCP-capable container
 ```
 
-Configure the client to launch the runtime command with the same cache:
+## 🔒 Security and data handling
 
-```powershell
-docker run --rm -i `
-  --mount "type=volume,source=apim-assess-azure,target=/home/assessor/.azure" `
-  --mount "type=bind,source=C:\path\apim-workspace,target=/workspace" `
-  apim-assess:mcp
-```
+- `apim-assess` is **read-only**: it does not modify Azure resources.
+- Collection sanitizes output before writing artifacts.
+- Secret values and private certificate payloads are not retrieved for report content.
+- Treat live artifacts as sensitive operational data; do not commit them to source control.
 
-Use `-i`, **not `-t`**, for MCP. Both images run as UID/GID 10001; mounted output
-and cache directories need appropriate permissions. On Windows, use the
-container-created cache rather than expecting an encrypted Windows/WAM login
-to transfer into Linux. Device-code login must be permitted by tenant policy,
-and reauthentication may be required later.
-
-Images are currently built locally. Manual release-wheel/GHCR publication is
-prepared but not performed automatically; PyPI is deferred. Container commands,
-cache permissions, and release requirements are detailed in [the MCP guide](docs/mcp.md).
-
-## Learn more
-
-- [Assessment behavior and technical reference](docs/assessment-reference.md):
-  rule decisions, policy inheritance, sanitization, telemetry, scoring, and limits.
-- [Local MCP guide](docs/mcp.md): tools, job lifecycle, client setup, and authentication.
-- [Project scope](docs/project-scope.md) and [roadmap](docs/project-plan.md):
-  product requirements, delivery boundaries, and future phases.
-- [Azure validation lab](docs/assessment-reference.md#iteration-10-azure-validation-lab-and-lifecycle-automation):
-  paired APIM profiles and automated deploy/validate/destroy workflows.
-
-## Development
+## 🧑‍💻 Development
 
 ```powershell
 .\.venv\Scripts\python -m pip install -e ".[dev,mcp]"
@@ -256,8 +227,9 @@ cache permissions, and release requirements are detailed in [the MCP guide](docs
 .\.venv\Scripts\python -m build
 ```
 
-CI covers Python 3.11/3.13 on Windows/Linux and offline container checks. Normal
-tests use synthetic artifacts and mocked credentials/HTTP, not live Azure.
-Live smoke tests are explicit and separate. Iterations ship on dedicated
-branches and human-reviewed PRs; publication and future phases require their
-own explicit requests.
+## 📚 Learn more
+
+- [Assessment reference](docs/assessment-reference.md)
+- [MCP guide](docs/mcp.md)
+- [Project scope](docs/project-scope.md)
+- [Project plan / roadmap](docs/project-plan.md)
