@@ -82,11 +82,11 @@ html[data-theme="dark"] {
 html { scroll-padding-top: 80px; }
 body { margin: 0; background: var(--cp-bg); color: var(--cp-text); font: 15px/1.5 "Segoe UI", Aptos, Calibri, -apple-system, BlinkMacSystemFont, sans-serif; }
 a { color: var(--cp-link); overflow-wrap: anywhere; }
-button, select, input { font: inherit; color: inherit; max-width: 100%; }
-button, select, input[type="search"] { border: 1px solid var(--cp-border-strong); border-radius: 0.625rem; padding: 8px 12px; background: var(--cp-surface); }
+button, select, input, textarea { font: inherit; color: inherit; max-width: 100%; }
+button, select, input[type="search"], textarea { border: 1px solid var(--cp-border-strong); border-radius: 0.625rem; padding: 8px 12px; background: var(--cp-surface); }
 button, summary { cursor: pointer; }
 button:hover { background: var(--cp-accent-soft); }
-button:focus-visible, select:focus-visible, input:focus-visible, summary:focus-visible, a:focus-visible, [tabindex="0"]:focus-visible { outline: 2px solid var(--cp-accent); outline-offset: 3px; }
+button:focus-visible, select:focus-visible, input:focus-visible, textarea:focus-visible, summary:focus-visible, a:focus-visible, [tabindex="0"]:focus-visible { outline: 2px solid var(--cp-accent); outline-offset: 3px; }
 button:disabled { cursor: default; color: var(--cp-text-muted); }
 button[aria-pressed="true"], .preset { color: var(--cp-accent); background: var(--cp-accent-soft); border-color: var(--cp-accent); }
 h1, h2, h3, h4 { line-height: 1.25; margin: 0 0 8px; }
@@ -137,7 +137,10 @@ code, .mono { font-family: Consolas, "Courier New", Courier, monospace; font-siz
 .priority, .pillar { border-bottom: 1px solid var(--cp-border); padding: 12px 0; }
 .priority:last-child, .pillar:last-child { border-bottom: 0; }
 .pillar { display: grid; grid-template-columns: 64px 1fr; gap: 12px; align-items: center; }
-.ring { width: 60px; height: 60px; border-radius: 50%; display: grid; place-items: center; background: conic-gradient(var(--cp-accent) calc(var(--p) * 1%), var(--cp-surface-soft) 0); }
+.ring { width: 60px; height: 60px; border-radius: 50%; display: grid; place-items: center; background: conic-gradient(var(--ring-color, var(--cp-border-strong)) calc(var(--p) * 1%), var(--cp-surface-soft) 0); }
+.ring-pass { --ring-color: var(--cp-success); }
+.ring-warning { --ring-color: var(--cp-warning); }
+.ring-fail { --ring-color: var(--cp-danger); }
 .ring strong { width: 48px; height: 48px; display: grid; place-items: center; border-radius: 50%; background: var(--cp-surface); font-size: .85rem; }
 .kv { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 4px 16px; font-size: .86rem; }
 .kv dt { color: var(--cp-text-muted); } .kv dd { margin: 0; overflow-wrap: anywhere; }
@@ -169,6 +172,15 @@ th { font-size: .75rem; color: var(--cp-text-muted); background: var(--cp-surfac
 .evidence-pattern ul { margin: 0; padding: 12px 32px; border-top: 1px solid var(--cp-border); }
 .lane { align-self: start; }
 .roadmap-item { border: 1px solid var(--cp-border); border-left: 4px solid var(--cp-accent); border-radius: 0.625rem; padding: 12px; margin-top: 12px; }
+.notes-workspace { display: grid; gap: 16px; grid-template-columns: repeat(auto-fit, minmax(min(420px, 100%), 1fr)); align-items: start; }
+.notes-workspace[data-notes-mode="edit"] .notes-preview-pane,
+.notes-workspace[data-notes-mode="preview"] .notes-editor-pane { display: none; }
+.notes-input { width: 100%; min-height: 340px; resize: vertical; font-family: Consolas, "Courier New", Courier, monospace; font-size: .86rem; line-height: 1.5; }
+.notes-rendered pre { background: var(--cp-surface-soft); border: 1px solid var(--cp-border); border-radius: 0.625rem; padding: 12px; overflow-x: auto; margin: 8px 0; }
+.notes-rendered ul, .notes-rendered ol { margin: 8px 0; padding-left: 24px; }
+.notes-rendered hr { border: 0; border-top: 1px solid var(--cp-border); margin: 16px 0; }
+.notes-rendered h1, .notes-rendered h2, .notes-rendered h3, .notes-rendered h4 { margin-top: 16px; }
+.notes-rendered > :first-child { margin-top: 0; }
 .empty { padding: 24px; text-align: center; color: var(--cp-text-muted); }
 svg { width: 100%; max-width: 600px; height: auto; }
 .node { fill: var(--cp-surface-soft); stroke: var(--cp-border-strong); }
@@ -215,6 +227,8 @@ svg text { fill: var(--cp-text); font-size: 15px; }
   .trend-line.trend-muted { display: inline; }
   .trend-notes { max-height: none; overflow: visible; }
   .trend .legend button { border: 0; text-decoration: none; }
+  .notes-editor-pane { display: none !important; }
+  .notes-preview-pane { display: block !important; }
 }
 </style>
 </head>
@@ -252,7 +266,7 @@ svg text { fill: var(--cp-text); font-size: 15px; }
     </div>
   </div>
 </header>
-{% set tabs = [("overview", "Overview"), ("findings", "Findings"), ("gaps", "Verification gaps"), ("roadmap", "Roadmap"), ("mcsb", "MCSB controls"), ("policy", "API policy coverage"), ("method", "Method & scope")] %}
+{% set tabs = [("overview", "Overview"), ("findings", "Findings"), ("gaps", "Verification gaps"), ("roadmap", "Roadmap"), ("mcsb", "MCSB controls"), ("policy", "API policy coverage"), ("method", "Method & scope"), ("notes", "Other findings")] %}
 <nav class="tabs" aria-label="Report sections"><div class="tabs-inner" role="tablist" aria-label="Assessment views">
 {% for key, label in tabs %}<button type="button" class="tab" id="tab-{{ key }}" role="tab" data-view="{{ key }}" aria-controls="scope-0-{{ key }}" aria-selected="{{ 'true' if loop.first else 'false' }}" tabindex="{{ 0 if loop.first else -1 }}">{{ label }}{% if key in ["findings", "gaps"] %}<span class="count" data-count="{{ key }}"></span>{% endif %}</button>{% endfor %}
 </div></nav>
@@ -294,10 +308,10 @@ svg text { fill: var(--cp-text); font-size: 15px; }
         </div>{% else %}<p class="empty">No unwaived confirmed failures in scope.</p>{% endfor %}
       </div>
       <div class="card">
-        <div class="section-head"><h2>Pillar health</h2><span class="small muted">Severity-weighted, known results only</span></div>
-        {% for score in scope.scores %}<div class="pillar">
-          <div class="ring" style="--p: {{ score.score if score.score is not none else 0 }}"><strong>{{ score.score if score.score is not none else "N/A" }}</strong></div>
-          <div><h3><button class="text-button" type="button" data-pillar="{{ score.pillar }}">{{ score.pillar }}</button></h3>
+        <div class="section-head"><h2>Well Architected pillar health</h2><span class="small muted">Severity-weighted, known results only</span></div>
+        {% for score in scope.scores %}{% set ring_tone = "ring-na" if score.score is none else ("ring-pass" if score.score >= 80 else ("ring-warning" if score.score >= 50 else "ring-fail")) %}<div class="pillar">
+          <div class="ring {{ ring_tone }}" style="--p: {{ score.score if score.score is not none else 0 }}"><strong>{{ score.score if score.score is not none else "N/A" }}</strong></div>
+          <div><h3><button class="text-button" type="button" data-pillar="{{ score.pillar }}">{{ pillar_names[score.pillar] }}</button></h3>
             <div class="small muted">{{ score.failed }} fail / {{ score.passed }} pass / {{ score.unknown }} unknown / {{ score.unsupported }} unsupported / {{ score.waived }} waived / {{ score.not_applicable }} N/A</div>
             <div class="small muted">Score based on {{ score.passed + score.failed }} of {{ score.passed + score.failed + score.unknown + score.unsupported }} applicable, unwaived checks.</div>
             {% if score.score is none %}<small>Not assessed; not a healthy score.</small>{% endif %}
@@ -469,7 +483,7 @@ svg text { fill: var(--cp-text); font-size: 15px; }
           <p class="small mono">{{ finding.resource_id }}</p>
           {% if finding.waiver_justification is not none %}<p class="notice"><strong>Waived (excluded from scores):</strong> {{ finding.waiver_justification }}. Original outcome and evidence retained.</p>{% endif %}
           {% set patterns = evidence_patterns(finding.result.evidence) %}
-          <div class="line"><button type="button" class="evidence-coverage" aria-pressed="false" aria-controls="evidence-{{ s }}-{{ g }}-{{ loop.index0 }}">Show all evidence (coverage)</button>
+          <div class="line"><button type="button" class="evidence-coverage" aria-pressed="false" aria-controls="evidence-{{ s }}-{{ g }}-{{ loop.index0 }}"{% if not (patterns | rejectattr("outcome", "in", [none, "fail"]) | list) %} hidden{% endif %}>Show all evidence (coverage)</button>
             <p class="evidence-count small muted" role="status" aria-live="polite">{{ finding.result.evidence | length }} evidence items grouped into {{ patterns | length }} outcome/detail patterns.</p></div>
           {% if patterns | selectattr("outcome", "none") | list %}<p class="small muted">Context has no individual outcome, including evidence from older findings. It stays visible, is not treated as a pass or failure, and is never classified from its text. Reanalyze the saved snapshot for supported observation outcomes.</p>{% endif %}
           <p class="evidence-empty small muted" hidden>No observations match the selected outcomes. Show all evidence to review coverage.</p>
@@ -621,11 +635,44 @@ svg text { fill: var(--cp-text); font-size: 15px; }
       <p class="small muted">Endpoint classification is heuristic and secret-free. Unknown custom endpoints are not assumed to be Azure OpenAI; managed identity is not prescribed for third-party LLM providers. No model prompts/responses or inference calls are collected. Modern-workload findings are available through the rule search.</p>
     </article>{% endif %}
   </section>
+  <section class="panel" id="scope-{{ s }}-notes" data-panel="notes" role="tabpanel" aria-labelledby="tab-notes" tabindex="0" hidden>
+    <div class="section-head">
+      <div>
+        <h2>Other findings &amp; assessor notes</h2>
+        <p class="small muted">Manual assessor observations and contextual notes in Markdown. Auto-saved in browser storage for this snapshot and exportable inside a saved standalone HTML report. Manual notes do not change deterministic scores or rule outcomes.</p>
+      </div>
+      <div class="controls noprint">
+        <div class="presets" role="group" aria-label="Editor layout">
+          <button type="button" class="preset" data-notes-mode="split" aria-pressed="true">Split view</button>
+          <button type="button" class="preset" data-notes-mode="edit" aria-pressed="false">Edit</button>
+          <button type="button" class="preset" data-notes-mode="preview" aria-pressed="false">Preview</button>
+        </div>
+        <button type="button" class="notes-template">Insert finding template</button>
+        <button type="button" class="notes-export">Save updated HTML</button>
+        <button type="button" class="notes-clear">Clear</button>
+      </div>
+    </div>
+    <p class="notes-status small muted noprint" role="status" aria-live="polite">Draft changes auto-save in browser storage for this snapshot.</p>
+    <div class="notes-workspace" data-notes-mode="split">
+      <div class="card notes-editor-pane noprint">
+        <div class="section-head">
+          <label for="notes-input-{{ s }}"><strong>Markdown source</strong></label>
+          <span class="small muted">Supports headings, <code>[Critical]</code>/<code>[High]</code> badges, lists, tables, code blocks, quotes and HTTPS links.</span>
+        </div>
+        <textarea id="notes-input-{{ s }}" class="notes-input" placeholder="## [High] Manual observation title&#10;&#10;- **Pillar / area:** Security&#10;- **Affected resource:** All instances&#10;&#10;**Observation**&#10;Describe the architectural or operational finding observed during the review.&#10;&#10;**Recommendation**&#10;Describe the recommended remediation steps."></textarea>
+      </div>
+      <div class="card notes-preview-pane">
+        <div class="section-head noprint"><h3>Rendered findings</h3><span class="small muted">Included in Print / PDF and saved HTML exports</span></div>
+        <div id="notes-rendered-{{ s }}" class="notes-rendered"></div>
+      </div>
+    </div>
+  </section>
 </div>
 {% endfor %}
 </main>
 <div id="presentation-nav" hidden><button type="button" id="previous">Previous</button><span id="position" aria-live="polite"></span><button type="button" id="next">Next</button><small>Arrow keys / Space to navigate. F for fullscreen.</small></div>
 <footer class="foot">Snapshot {{ snapshot_digest }} / self-contained, no external runtime assets. <span id="status" role="status"></span></footer>
+<script id="assessor-notes-data" type="application/json">{"markdown":""}</script>
 <script>
 (() => {
   "use strict";
@@ -641,15 +688,18 @@ svg text { fill: var(--cp-text); font-size: 15px; }
     const all = coverage.getAttribute("aria-pressed") === "true";
     const waived = result.dataset.outcome === "waived" && outcomes.includes("waived");
     const patterns = [...result.querySelectorAll(".evidence-pattern")];
-    let total = 0, shown = 0, groups = 0;
+    let total = 0, shown = 0, groups = 0, filteredGroups = 0;
     patterns.forEach(pattern => {
       const count = Number(pattern.dataset.evidenceCount);
+      const matchesFilter = waived || !pattern.dataset.evidenceOutcome || outcomes.includes(pattern.dataset.evidenceOutcome);
       total += count;
-      pattern.hidden = !(all || waived || !pattern.dataset.evidenceOutcome || outcomes.includes(pattern.dataset.evidenceOutcome));
+      if (matchesFilter) filteredGroups++;
+      pattern.hidden = !(all || matchesFilter);
       if (!pattern.hidden) { shown += count; groups++; }
     });
     result.querySelector(".evidence-count").textContent = `${shown} of ${total} evidence items / ${groups} of ${patterns.length} groups shown. Full evidence is retained.`;
     result.querySelector(".evidence-empty").hidden = shown !== 0 || total === 0;
+    coverage.hidden = !all && filteredGroups === patterns.length;
     coverage.textContent = all ? "Follow outcome filters" : "Show all evidence (coverage)";
   }
   function filter(scope) {
@@ -737,6 +787,231 @@ svg text { fill: var(--cp-text); font-size: 15px; }
     const position = tabs.findIndex(tab => tab.dataset.view === view);
     setView(tabs[Math.max(0, Math.min(pageCount - 1, position + delta))].dataset.view, true);
   }
+  const notesKey = "apim-assess-notes:{{ snapshot_digest }}";
+  const notesDataEl = document.getElementById("assessor-notes-data");
+  const notesTemplate = "## [High] Manual observation title\n\n- **Pillar / area:** Security\n- **Affected resource:** All instances\n\n**Observation**\nDescribe the architectural or operational finding observed during the review.\n\n**Recommendation**\nDescribe the recommended remediation steps.\n";
+  function appendInline(parent, text) {
+    const pattern = /(`([^`\n]+)`)|(\[([^\]\n]+)\]\(([^)\s]+)\))|(\*\*([^*\n]+)\*\*)|(\*([^*\n]+)\*)/g;
+    let lastIndex = 0, match;
+    while ((match = pattern.exec(text)) !== null) {
+      if (match.index > lastIndex) parent.append(document.createTextNode(text.slice(lastIndex, match.index)));
+      if (match[1]) {
+        const code = document.createElement("code");
+        code.textContent = match[2];
+        parent.append(code);
+      } else if (match[3]) {
+        let safeHref = "";
+        try {
+          const parsed = new URL(match[5]);
+          if (parsed.protocol === "https:" || parsed.protocol === "http:") safeHref = parsed.href;
+        } catch {}
+        if (safeHref) {
+          const link = document.createElement("a");
+          link.href = safeHref;
+          link.target = "_blank";
+          link.rel = "noreferrer noopener";
+          appendInline(link, match[4]);
+          parent.append(link);
+        } else {
+          parent.append(document.createTextNode(match[0]));
+        }
+      } else if (match[6]) {
+        const strong = document.createElement("strong");
+        appendInline(strong, match[7]);
+        parent.append(strong);
+      } else if (match[8]) {
+        const em = document.createElement("em");
+        appendInline(em, match[9]);
+        parent.append(em);
+      }
+      lastIndex = pattern.lastIndex;
+    }
+    if (lastIndex < text.length) parent.append(document.createTextNode(text.slice(lastIndex)));
+  }
+  function renderMarkdown(container, markdown) {
+    const trimmed = markdown.trim();
+    if (!trimmed) {
+      const empty = document.createElement("p");
+      empty.className = "empty";
+      empty.textContent = "No other findings recorded. Use the Markdown editor to document manual observations, architectural context or operational notes.";
+      container.replaceChildren(empty);
+      return;
+    }
+    const lines = markdown.replace(/\r\n?/g, "\n").split("\n");
+    const nodes = [];
+    const splitCells = row => row.trim().replace(/^\||\|$/g, "").split("|").map(cell => cell.trim());
+    let i = 0;
+    while (i < lines.length) {
+      const line = lines[i];
+      if (!line.trim()) { i++; continue; }
+      if (line.trim().startsWith("```")) {
+        const codeLines = [];
+        i++;
+        while (i < lines.length && !lines[i].trim().startsWith("```")) { codeLines.push(lines[i]); i++; }
+        if (i < lines.length) i++;
+        const pre = document.createElement("pre");
+        const code = document.createElement("code");
+        code.textContent = codeLines.join("\n");
+        pre.append(code);
+        nodes.push(pre);
+        continue;
+      }
+      if (/^(?:---|\*\*\*|___)\s*$/.test(line.trim())) {
+        nodes.push(document.createElement("hr"));
+        i++; continue;
+      }
+      const headingMatch = line.match(/^(#{1,4})\s+(.*)$/);
+      if (headingMatch) {
+        const heading = document.createElement(`h${headingMatch[1].length}`);
+        const badgeMatch = headingMatch[2].match(/^\[(Critical|High|Medium|Low|Advisory|Fail|Pass|Warning)\]\s*(.*)$/i);
+        if (badgeMatch) {
+          const tag = badgeMatch[1];
+          const lower = tag.toLowerCase();
+          const badge = document.createElement("span");
+          badge.className = `badge ${["critical", "high", "fail"].includes(lower) ? "fail" : ["medium", "warning"].includes(lower) ? "warning" : lower === "pass" ? "pass" : ""}`.trim();
+          badge.textContent = tag;
+          heading.append(badge, document.createTextNode(" "));
+          appendInline(heading, badgeMatch[2]);
+        } else {
+          appendInline(heading, headingMatch[2]);
+        }
+        nodes.push(heading);
+        i++; continue;
+      }
+      if (line.trim().startsWith(">")) {
+        const quoteLines = [];
+        while (i < lines.length && lines[i].trim().startsWith(">")) {
+          quoteLines.push(lines[i].replace(/^\s*>\s?/, ""));
+          i++;
+        }
+        const quote = document.createElement("div");
+        quote.className = "notice";
+        appendInline(quote, quoteLines.join(" "));
+        nodes.push(quote);
+        continue;
+      }
+      if (line.includes("|") && i + 1 < lines.length && /^\s*\|?\s*:?-{3,}:?\s*(\|\s*:?-{3,}:?\s*)+\|?\s*$/.test(lines[i + 1])) {
+        const headers = splitCells(line);
+        i += 2;
+        const wrap = document.createElement("div");
+        wrap.className = "table-wrap";
+        const table = document.createElement("table");
+        const thead = document.createElement("thead");
+        const headRow = document.createElement("tr");
+        headers.forEach(cell => {
+          const th = document.createElement("th");
+          appendInline(th, cell);
+          headRow.append(th);
+        });
+        thead.append(headRow);
+        const tbody = document.createElement("tbody");
+        while (i < lines.length && lines[i].trim().includes("|")) {
+          const tr = document.createElement("tr");
+          splitCells(lines[i]).forEach(cell => {
+            const td = document.createElement("td");
+            appendInline(td, cell);
+            tr.append(td);
+          });
+          tbody.append(tr);
+          i++;
+        }
+        table.append(thead, tbody);
+        wrap.append(table);
+        nodes.push(wrap);
+        continue;
+      }
+      const unordered = /^\s*[-*+]\s+(.*)$/.test(line);
+      const ordered = /^\s*\d+\.\s+(.*)$/.test(line);
+      if (unordered || ordered) {
+        const list = document.createElement(unordered ? "ul" : "ol");
+        const itemPattern = unordered ? /^\s*[-*+]\s+(.*)$/ : /^\s*\d+\.\s+(.*)$/;
+        while (i < lines.length && itemPattern.test(lines[i])) {
+          const itemText = lines[i].match(itemPattern)[1];
+          const li = document.createElement("li");
+          appendInline(li, itemText);
+          list.append(li);
+          i++;
+        }
+        nodes.push(list);
+        continue;
+      }
+      const paragraphLines = [];
+      while (
+        i < lines.length &&
+        lines[i].trim() &&
+        !lines[i].trim().startsWith("```") &&
+        !lines[i].trim().startsWith(">") &&
+        !/^(#{1,4})\s+/.test(lines[i]) &&
+        !/^(?:---|\*\*\*|___)\s*$/.test(lines[i].trim()) &&
+        !/^\s*(?:[-*+]|\d+\.)\s+/.test(lines[i])
+      ) {
+        paragraphLines.push(lines[i].trim());
+        i++;
+      }
+      const p = document.createElement("p");
+      appendInline(p, paragraphLines.join(" "));
+      nodes.push(p);
+    }
+    container.replaceChildren(...nodes);
+  }
+  function setNotesMode(mode) {
+    document.querySelectorAll(".notes-workspace").forEach(ws => { ws.dataset.notesMode = mode; });
+    document.querySelectorAll("[data-notes-mode]").forEach(btn => {
+      btn.setAttribute("aria-pressed", String(btn.dataset.notesMode === mode));
+    });
+  }
+  function setNotes(markdown, statusText, persistLocal = true) {
+    document.querySelectorAll(".notes-input").forEach(input => {
+      if (input.value !== markdown) input.value = markdown;
+    });
+    notesDataEl.textContent = JSON.stringify({ markdown }).replace(/</g, "\\u003c");
+    document.querySelectorAll(".notes-rendered").forEach(container => renderMarkdown(container, markdown));
+    if (statusText) {
+      document.querySelectorAll(".notes-status").forEach(status => { status.textContent = statusText; });
+    }
+    if (persistLocal) {
+      try {
+        if (markdown) window.localStorage.setItem(notesKey, markdown);
+        else window.localStorage.removeItem(notesKey);
+      } catch {}
+    }
+  }
+  function exportNotesHtml() {
+    const current = document.querySelector(".notes-input").value;
+    setNotes(current, "Saved standalone HTML report with embedded assessor notes.", true);
+    const serialized = "<!doctype html>\n" + document.documentElement.outerHTML;
+    window.__lastExportedHtml = serialized;
+    document.documentElement.dataset.notesExported = "true";
+    try {
+      const blob = new Blob([serialized], { type: "text/html;charset=utf-8" });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = "apim-assessment-report.html";
+      document.body.append(link);
+      link.click();
+      link.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    } catch {}
+  }
+  function initNotes() {
+    let embedded = "";
+    try {
+      embedded = JSON.parse(notesDataEl.textContent || "{}").markdown || "";
+    } catch {}
+    let stored = null;
+    try {
+      stored = window.localStorage.getItem(notesKey);
+    } catch {}
+    const initial = stored !== null ? stored : embedded;
+    const status = stored !== null && stored !== embedded
+      ? "Loaded draft from browser storage for this snapshot."
+      : embedded
+      ? "Loaded saved assessor notes from report."
+      : "Draft changes auto-save in browser storage for this snapshot.";
+    setNotes(initial, status, false);
+    if (embedded && stored === null) setNotesMode("preview");
+  }
   async function fullscreen() {
     try {
       if (document.fullscreenElement) await document.exitFullscreen();
@@ -749,6 +1024,20 @@ svg text { fill: var(--cp-text); font-size: 15px; }
     const button = event.target.closest("button");
     if (!button) return;
     const scope = activeScope();
+    if (button.dataset.notesMode) { setNotesMode(button.dataset.notesMode); return; }
+    if (button.classList.contains("notes-template")) {
+      const current = scope.querySelector(".notes-input").value;
+      const next = current.trim() ? `${current.replace(/\s*$/, "\n\n")}${notesTemplate}` : notesTemplate;
+      setNotes(next, "Inserted finding template and saved to browser storage.");
+      setNotesMode("split");
+      scope.querySelector(".notes-input").focus();
+      return;
+    }
+    if (button.classList.contains("notes-export")) { exportNotesHtml(); return; }
+    if (button.classList.contains("notes-clear")) {
+      setNotes("", "Cleared assessor notes from editor and browser storage.");
+      return;
+    }
     if (button.dataset.trendToggle) {
       const pressed = button.getAttribute("aria-pressed") !== "true";
       button.setAttribute("aria-pressed", String(pressed));
@@ -793,7 +1082,12 @@ svg text { fill: var(--cp-text); font-size: 15px; }
       input.addEventListener("input", () => filter(scope));
       input.addEventListener("change", () => filter(scope));
     });
+    const notesInput = scope.querySelector(".notes-input");
+    notesInput.addEventListener("input", () => {
+      setNotes(notesInput.value, "Saved in browser storage for this snapshot.");
+    });
   });
+  initNotes();
   select.addEventListener("change", () => { view = "overview"; show(); });
   document.addEventListener("keydown", event => {
     if (event.altKey || event.ctrlKey || event.metaKey) return;
