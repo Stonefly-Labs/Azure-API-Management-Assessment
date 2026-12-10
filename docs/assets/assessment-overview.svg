@@ -1,0 +1,35 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="220" viewBox="0 0 960 220" role="img" aria-labelledby="title description">
+  <title id="title">apim-assess: configuration to clarity</title>
+  <desc id="description">Collect Azure signals, analyze with deterministic rules, and report as standalone HTML. Read-only by design; saved artifacts support offline analysis.</desc>
+  <defs>
+    <linearGradient id="background" x2="1" y2="1">
+      <stop stop-color="#0f172a"/>
+      <stop offset="1" stop-color="#172554"/>
+    </linearGradient>
+    <marker id="arrow" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto">
+      <path d="M0 0 L8 4 L0 8 Z" fill="#7dd3fc"/>
+    </marker>
+  </defs>
+  <rect x="1" y="1" width="958" height="218" rx="20" fill="url(#background)" stroke="#334155"/>
+  <g font-family="Segoe UI, Arial, sans-serif">
+    <text x="32" y="40" fill="#f8fafc" font-size="21" font-weight="700">Configuration to clarity.</text>
+    <text x="928" y="39" text-anchor="end" fill="#a5f3fc" font-size="13">READ-ONLY BY DESIGN</text>
+    <g fill="#1e293b" stroke="#38bdf8">
+      <rect x="32" y="65" width="264" height="94" rx="12"/>
+      <rect x="348" y="65" width="264" height="94" rx="12"/>
+      <rect x="664" y="65" width="264" height="94" rx="12"/>
+    </g>
+    <g fill="#f8fafc" font-size="22" font-weight="700" text-anchor="middle">
+      <text x="164" y="104">01 / Collect</text>
+      <text x="480" y="104">02 / Analyze</text>
+      <text x="796" y="104">03 / Report</text>
+    </g>
+    <g fill="#cbd5e1" font-size="14" text-anchor="middle">
+      <text x="164" y="134">Sanitized Azure signals</text>
+      <text x="480" y="134">Deterministic rules + evidence</text>
+      <text x="796" y="134">Interactive standalone HTML</text>
+    </g>
+    <path d="M306 112 H337 M622 112 H653" fill="none" stroke="#7dd3fc" stroke-width="2" marker-end="url(#arrow)"/>
+    <text x="480" y="193" text-anchor="middle" fill="#a5b4fc" font-size="14">Explicit targets. Portable artifacts. Offline replay. No resource changes.</text>
+  </g>
+</svg>
