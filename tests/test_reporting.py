@@ -210,12 +210,13 @@ def test_stored_control_rollups_are_checked(snapshot):
 
     assessment = analyze(snapshot)
     html = render(snapshot, assessment)
+    assert html.isascii()
     for row in assessment.mcsb_coverage:
         meta = MCSB_CONTROLS[row.control]
         assert meta["domain"] in html
         assert meta["title"] in html
         assert meta["description"] in html
-        assert f'<option value="{row.control}">{row.control} — {meta["title"]}</option>' in html
+        assert f'<option value="{row.control}">{row.control} / {meta["title"]}</option>' in html
 
     assessment.mcsb_coverage[0].status = "pass"
     assessment.mcsb_coverage[0].passed += 1

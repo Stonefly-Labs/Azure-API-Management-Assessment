@@ -454,7 +454,7 @@ svg text { fill: var(--cp-text); font-size: 15px; }
       <label>Search<input class="filter-search" type="search" placeholder="Rule, API, evidence or remediation" aria-label="Search findings"></label>
       <label>Pillar<select class="filter-pillar"><option value="">All pillars</option>{% for pillar in ["REL", "SEC", "COST", "OPS", "PERF"] %}<option>{{ pillar }}</option>{% endfor %}</select></label>
       <label>Severity<select class="filter-severity"><option value="">Any severity</option>{% for severity in severities %}<option>{{ severity }}</option>{% endfor %}</select></label>
-      <label>MCSB control<select class="filter-control"><option value="">Any MCSB control</option>{% for control in scope.controls %}{% set meta = mcsb_controls.get(control) %}<option value="{{ control }}">{{ control ~ " — " ~ meta.title if meta else control }}</option>{% endfor %}</select></label>
+      <label>MCSB control<select class="filter-control"><option value="">Any MCSB control</option>{% for control in scope.controls %}{% set meta = mcsb_controls.get(control) %}<option value="{{ control }}">{{ control ~ " / " ~ meta.title if meta else control }}</option>{% endfor %}</select></label>
       <label>Affected API<select class="filter-api"><option value="">All APIs / service-wide</option>{% for api in scope.apis %}<option>{{ api }}</option>{% endfor %}</select></label>
       <button type="button" class="reset-filters">Reset filters</button>
       <div class="outcome-toggles" role="group" aria-label="Finding outcomes">{% for outcome in outcomes %}<button type="button" data-outcome="{{ outcome }}" aria-pressed="{{ 'true' if outcome == 'fail' else 'false' }}">{{ "N/A" if outcome == "not_applicable" else outcome | capitalize }}</button>{% endfor %}</div>
@@ -466,7 +466,7 @@ svg text { fill: var(--cp-text); font-size: 15px; }
     <details class="finding" id="finding-{{ s }}-{{ group.rule.id }}" data-rule="{{ group.rule.id }}" data-pillar="{{ group.rule.pillar }}" data-controls="{{ group.rule.mcsb_controls | join(' ') }}">
       <summary>
         <div>{{ badge(group.outcome) }}</div>
-        <div><strong>{{ group.rule.title }}</strong><div class="line small"><span class="badge">{{ group.severity }}</span><span class="tag">{{ group.rule.pillar }}</span>{% for control in group.rule.mcsb_controls %}{% set meta = mcsb_controls.get(control) %}<span class="chip"{% if meta %} title="{{ meta.title }} — {{ meta.description }}"{% endif %}>{{ control }}</span>{% endfor %}<code>{{ group.rule.id }}</code></div></div>
+        <div><strong>{{ group.rule.title }}</strong><div class="line small"><span class="badge">{{ group.severity }}</span><span class="tag">{{ group.rule.pillar }}</span>{% for control in group.rule.mcsb_controls %}{% set meta = mcsb_controls.get(control) %}<span class="chip"{% if meta %} title="{{ meta.title }} / {{ meta.description }}"{% endif %}>{{ control }}</span>{% endfor %}<code>{{ group.rule.id }}</code></div></div>
         <div class="instance-chips">{% for finding in group.findings %}<span class="chip {{ display_outcome(finding) }}">{{ identities[finding.resource_id].name }} / {{ display_outcome(finding) }}</span>{% endfor %}</div>
       </summary>
       <div class="finding-body">
