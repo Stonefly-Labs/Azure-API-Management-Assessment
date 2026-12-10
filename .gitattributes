@@ -1,0 +1,5 @@
+# Keep reproducible showcase output out of the default GitHub review diff.
+samples/example-output/snapshot.json linguist-generated=true text eol=lf
+samples/example-output/findings.json linguist-generated=true text eol=lf
+# Preserve the released renderer's output, including its whitespace-only lines.
+samples/example-output/apim-assessment-report.html linguist-generated=true text eol=lf whitespace=-blank-at-eol

@@ -14,3 +14,8 @@ findings.json
 apim-assessment-report.html
 .azure/
 .github/copilot/
+
+# Public showcase artifacts are generated only from fictional offline inputs.
+!/samples/example-output/snapshot.json
+!/samples/example-output/findings.json
+!/samples/example-output/apim-assessment-report.html

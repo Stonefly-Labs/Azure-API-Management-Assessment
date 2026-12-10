@@ -1,0 +1,12 @@
+{
+  "source_release": "v1.0.1",
+  "source_commit": "4a96a0f5da6510f5e6e1bce59af9e712de494755",
+  "distribution": "apim_assess-1.0.1-py3-none-any.whl",
+  "distribution_sha256": "57c171db4ed4208c125965f77fb787e6c84bb57b50f8fd4119fcceb68cc33040",
+  "live_collection": false,
+  "data_origin": "Entirely fictional, generated offline by scripts/generate_example.py; not anonymized customer or lab data.",
+  "telemetry_start": "2026-11-10T00:00:00Z",
+  "telemetry_end": "2026-12-10T00:00:00Z",
+  "analysis_config": "assessment.yaml",
+  "ai_enrichment": false
+}

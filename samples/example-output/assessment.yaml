@@ -1,0 +1,11 @@
+# Offline showcase settings. This file deliberately has no live Azure targets.
+# Entirely fictional exception: it is not evidence of an actual recovery plan.
+rules:
+  waivers:
+    - rule_id: APIM-REL-011
+      resource_id: /subscriptions/00000000-0000-0000-0000-000000000001/resourceGroups/rg-fictional-commerce-prod/providers/Microsoft.ApiManagement/service/fictional-commerce-prod
+      justification: "SYNTHETIC EXAMPLE ONLY: fictional architecture review accepts the external APIOps recovery design until 2027-01-31; exercise evidence still requires independent verification."
+  thresholds:
+    cert_expiry_days: 30
+    backend_latency_ms: 2000
+    gateway_error_pct: 1
