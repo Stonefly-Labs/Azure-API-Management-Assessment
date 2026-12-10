@@ -200,7 +200,24 @@ def test_missing_rule_results_are_not_reported_as_coverage(snapshot):
 
 
 def test_stored_control_rollups_are_checked(snapshot):
+    from apim_assess.analyzer.engine import load_rules
+    from apim_assess.reporting.generator import MCSB_CONTROLS
+
+    catalog_controls = {control for rule in load_rules() for control in rule.mcsb_controls}
+    assert catalog_controls <= set(MCSB_CONTROLS)
+    for meta in MCSB_CONTROLS.values():
+        assert meta["domain"] and meta["title"] and meta["description"]
+
     assessment = analyze(snapshot)
+    html = render(snapshot, assessment)
+    assert html.isascii()
+    for row in assessment.mcsb_coverage:
+        meta = MCSB_CONTROLS[row.control]
+        assert meta["domain"] in html
+        assert meta["title"] in html
+        assert meta["description"] in html
+        assert f'<option value="{row.control}">{row.control} / {meta["title"]}</option>' in html
+
     assessment.mcsb_coverage[0].status = "pass"
     assessment.mcsb_coverage[0].passed += 1
     with pytest.raises(ValueError, match="MCSB coverage"):

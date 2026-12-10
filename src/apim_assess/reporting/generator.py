@@ -44,6 +44,136 @@ PILLAR_NAMES: dict[Pillar, str] = {
     "OPS": "Operational Excellence",
     "PERF": "Performance Efficiency",
 }
+MCSB_CONTROLS: dict[str, dict[str, str]] = {
+    "NS-1": {
+        "domain": "Network security",
+        "title": "Establish network segmentation boundaries",
+        "description": (
+            "Isolate API Management within virtual network boundaries and restrict "
+            "subnet traffic with Network Security Groups (NSGs)."
+        ),
+    },
+    "NS-2": {
+        "domain": "Network security",
+        "title": "Secure cloud services with network controls",
+        "description": (
+            "Restrict public network exposure using Azure Private Link private endpoints "
+            "and virtual network controls."
+        ),
+    },
+    "NS-6": {
+        "domain": "Network security",
+        "title": "Deploy web application firewall",
+        "description": (
+            "Protect API gateways behind Azure Front Door or Application Gateway with "
+            "WAF in Prevention mode and origin lockdown."
+        ),
+    },
+    "IM-1": {
+        "domain": "Identity management",
+        "title": "Use centralized identity and authentication system",
+        "description": (
+            "Enforce Microsoft Entra ID or OAuth 2.0 authentication for API callers and "
+            "management access instead of anonymous or key-only access."
+        ),
+    },
+    "IM-3": {
+        "domain": "Identity management",
+        "title": "Manage application identities securely and automatically",
+        "description": (
+            "Use Managed Identities for APIM to authenticate to backends, Azure Key Vault, "
+            "and Azure OpenAI services."
+        ),
+    },
+    "IM-5": {
+        "domain": "Identity management",
+        "title": "Use single sign-on (SSO) for application access",
+        "description": (
+            "Configure Microsoft Entra ID or external OAuth/OIDC single sign-on for the "
+            "Developer Portal and disable unauthenticated access."
+        ),
+    },
+    "IM-8": {
+        "domain": "Identity management",
+        "title": "Restrict the exposure of credential and secrets",
+        "description": (
+            "Store named values and backend credentials in Azure Key Vault, avoid inline "
+            "policy secrets, and enforce minimum ARM API versions."
+        ),
+    },
+    "PA-1": {
+        "domain": "Privileged access",
+        "title": "Separate and limit highly privileged/administrative users",
+        "description": (
+            "Disable the legacy Direct Management REST API and local administrative "
+            "credentials in favor of Azure RBAC."
+        ),
+    },
+    "PA-7": {
+        "domain": "Privileged access",
+        "title": "Follow just enough administration (least privilege) principle",
+        "description": (
+            "Scope APIM subscriptions to specific APIs or products rather than all-APIs "
+            "or master keys, and enforce least-privilege access."
+        ),
+    },
+    "DP-3": {
+        "domain": "Data protection",
+        "title": "Encrypt sensitive data in transit",
+        "description": (
+            "Enforce HTTPS/WSS on all APIs, require TLS 1.2+ on client and backend "
+            "channels, disable weak ciphers, and validate backend certificates."
+        ),
+    },
+    "DP-6": {
+        "domain": "Data protection",
+        "title": "Use a secure key management process",
+        "description": (
+            "Back APIM named values and cryptographic keys with Azure Key Vault rather "
+            "than plain or locally managed values."
+        ),
+    },
+    "DP-7": {
+        "domain": "Data protection",
+        "title": "Use a secure certificate management process",
+        "description": (
+            "Source custom domain and mutual TLS certificates from Azure Key Vault with "
+            "automated lifecycle renewal."
+        ),
+    },
+    "AM-2": {
+        "domain": "Asset management",
+        "title": "Use only approved services",
+        "description": (
+            "Enforce organizational guardrails and configuration compliance on APIM "
+            "instances via Azure Policy."
+        ),
+    },
+    "LT-1": {
+        "domain": "Logging and threat detection",
+        "title": "Enable threat detection capabilities",
+        "description": (
+            "Enable Microsoft Defender for APIs to detect anomalous API traffic, "
+            "credential abuse, and runtime threats."
+        ),
+    },
+    "LT-4": {
+        "domain": "Logging and threat detection",
+        "title": "Enable logging for security investigation",
+        "description": (
+            "Capture Azure Monitor resource diagnostic logs (GatewayLogs) to Log Analytics "
+            "and avoid leaving verbose trace logging enabled in production."
+        ),
+    },
+    "BR-1": {
+        "domain": "Backup and recovery",
+        "title": "Ensure regular automated backups",
+        "description": (
+            "Maintain automated service backups or declarative APIOps configuration "
+            "recovery for API Management instances."
+        ),
+    },
+}
 POLICY_CONTROLS = {
     "authentication": "Caller authentication",
     "jwt": "JWT / Entra",
@@ -439,6 +569,7 @@ def render(snapshot: Snapshot, assessment: PortfolioAssessment) -> str:
         outcomes=OUTCOMES,
         severities=SEVERITIES,
         pillar_names=PILLAR_NAMES,
+        mcsb_controls=MCSB_CONTROLS,
         policy_controls=POLICY_CONTROLS,
         group_findings=group_findings,
         evidence_patterns=evidence_patterns,
