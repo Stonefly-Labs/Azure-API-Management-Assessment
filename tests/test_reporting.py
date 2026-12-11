@@ -38,9 +38,12 @@ class ReportParser(HTMLParser):
         self.views = []
         self.rules = []
         self.icons = []
+        self.trend_buttons = []
 
     def handle_starttag(self, tag, attrs):
         attributes = dict(attrs)
+        if "data-trend-toggle" in attributes:
+            self.trend_buttons.append(attributes)
         if "id" in attributes:
             self.ids.append(attributes["id"])
         if "data-view" in attributes:
@@ -536,8 +539,78 @@ def test_portfolio_trends_do_not_double_count_splits_or_average_instances(dimens
     assert charts[3]["references"][0]["value"] == 2000
 
 
+def test_chart_legends_are_concise_but_retain_identity_and_aggregation(dimensional_snapshot):
+    charts = telemetry_charts(dimensional_snapshot.instances, dimensional_snapshot, Thresholds())
+    instance = dimensional_snapshot.instances[0]
+    parts = instance.resource_id.split("/")
+    status = charts[1]["lines"][0]
+    assert status["label"] == f"{instance.name} / 2xx"
+    assert status["tooltip"] == f"{instance.name} ({parts[4]}, {parts[2]}) / 2xx / total"
+    for chart in charts:
+        for line in chart["lines"]:
+            assert parts[2] not in line["label"]
+            assert not line["label"].endswith("/ total")
+    assert [line["label"].rsplit(" / ", 1)[-1] for line in charts[0]["lines"][:2]] == [
+        "Avg",
+        "Max",
+    ]
+    assert [line["label"].rsplit(" / ", 1)[-1] for line in charts[3]["lines"][:2]] == [
+        "Avg",
+        "Max",
+    ]
+    html = render(dimensional_snapshot, analyze(dimensional_snapshot))
+    parser = ReportParser()
+    parser.feed(html)
+    button = next(
+        item
+        for item in parser.trend_buttons
+        if item["data-trend-toggle"] == "trend-0-status-line-0"
+    )
+    assert button["title"] == button["aria-label"] == status["tooltip"]
+    assert f'<th scope="row">{status["tooltip"]}</th>' in html
+
+
+@pytest.mark.parametrize(
+    ("second_group", "second_subscription"),
+    [
+        ("other-rg", "00000000-0000-0000-0000-000000000001"),
+        ("shared-rg", "00000000-0000-0000-0000-000000000002"),
+        ("SHARED-RG", "00000000-0000-0000-0000-000000000002"),
+    ],
+)
+def test_duplicate_apim_names_get_only_needed_stable_qualifiers(
+    dimensional_snapshot, second_group, second_subscription
+):
+    first, second = dimensional_snapshot.instances
+    first.name, second.name = "shared", "SHARED"
+    for instance, group, subscription in (
+        (first, "shared-rg", "00000000-0000-0000-0000-000000000001"),
+        (second, second_group, second_subscription),
+    ):
+        parts = instance.resource_id.split("/")
+        parts[2], parts[4], parts[-1] = subscription, group, instance.name
+        instance.resource_id = "/".join(parts)
+    original = dimensional_snapshot.model_dump_json()
+    chart = telemetry_charts(dimensional_snapshot.instances, dimensional_snapshot, Thresholds())[1]
+    if second_group.casefold() == "shared-rg":
+        qualifiers = ["shared-rg, 00000000-0000-0000-0000-000000000001"]
+        qualifiers.append(f"{second_group}, {second_subscription}")
+    else:
+        qualifiers = ["shared-rg", "other-rg"]
+    expected = [
+        f"{instance.name} ({qualifier}) / 2xx"
+        for instance, qualifier in zip((first, second), qualifiers, strict=True)
+    ]
+    assert [line["label"] for line in chart["lines"][::2]] == expected
+    for instance, label in zip((first, second), expected, strict=True):
+        selected = telemetry_charts([instance], dimensional_snapshot, Thresholds())[1]
+        assert selected["lines"][0]["label"] == label
+    assert dimensional_snapshot.model_dump_json() == original
+
+
 def test_dimensional_html_is_accessible_scoped_self_contained_and_escaped(dimensional_snapshot):
     instance = dimensional_snapshot.instances[0]
+    instance.name = 'gateway" onfocus="alert(1)'
     instance.metrics[3].dimensions["GatewayResponseCodeCategory"] = (
         "</text><img src=x onerror=alert(1)>"
     )
@@ -555,6 +628,15 @@ def test_dimensional_html_is_accessible_scoped_self_contained_and_escaped(dimens
     assert "<caption>Request volume by top APIs" in html
     assert "2 / 24 (partial / gap)" in html
     assert "&lt;/text&gt;&lt;img" in html and "<img src=x" not in html
+    assert parser.trend_buttons
+    assert all("onfocus" not in button for button in parser.trend_buttons)
+    button = next(
+        item
+        for item in parser.trend_buttons
+        if item["data-trend-toggle"] == "trend-0-status-line-1"
+    )
+    assert instance.name in button["title"]
+    assert instance.metrics[3].dimensions["GatewayResponseCodeCategory"] in button["title"]
     assert "not request-weighted or p95" in html
     assert dimensional_snapshot.model_dump_json() == original
 
