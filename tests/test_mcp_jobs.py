@@ -81,8 +81,10 @@ def test_shutdown_kills_owned_worker_descendants(tmp_path):
         await jobs.close()
         assert jobs.get("owned").state == "cancelled"
         assert process.returncode is not None
-        if psutil.pid_exists(child_pid):
+        try:
             assert psutil.Process(child_pid).status() == psutil.STATUS_ZOMBIE
+        except psutil.NoSuchProcess:
+            pass
 
     asyncio.run(run())
 
