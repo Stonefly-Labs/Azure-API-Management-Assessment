@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from collections import defaultdict
+from collections import Counter, defaultdict
 from datetime import UTC, date, datetime, timedelta
 from typing import Literal, TypedDict
 
@@ -22,6 +22,7 @@ class TrendPoint(TypedDict):
 
 class TrendLine(TypedDict):
     label: str
+    tooltip: str
     points: list[TrendPoint]
     segments: list[str]
     color: int
@@ -102,19 +103,20 @@ def build_chart(
     title: str,
     unit: str,
     description: str,
-    sources: list[tuple[str, MetricSeries, Aggregation]],
+    sources: list[tuple[str, str, MetricSeries, Aggregation]],
     references: list[tuple[float, str]],
     snapshot: Snapshot,
     notes: list[str],
 ) -> TrendChart:
     lines: list[TrendLine] = []
-    for label, series, aggregation in sources:
+    for label, tooltip, series, aggregation in sources:
         points = daily_points(series, aggregation, snapshot)
         if any(point["value"] is not None for point in points):
             index = len(lines)
             lines.append(
                 {
                     "label": label,
+                    "tooltip": tooltip,
                     "points": points,
                     "segments": [],
                     "color": index % 6,
@@ -168,14 +170,26 @@ def build_chart(
 def telemetry_charts(
     instances: list[Instance], snapshot: Snapshot, thresholds: Thresholds
 ) -> list[TrendChart]:
-    utilization: list[tuple[str, MetricSeries, Aggregation]] = []
-    categories: list[tuple[str, MetricSeries, Aggregation]] = []
-    requests: list[tuple[str, MetricSeries, Aggregation]] = []
-    latency: list[tuple[str, MetricSeries, Aggregation]] = []
+    utilization: list[tuple[str, str, MetricSeries, Aggregation]] = []
+    categories: list[tuple[str, str, MetricSeries, Aggregation]] = []
+    requests: list[tuple[str, str, MetricSeries, Aggregation]] = []
+    latency: list[tuple[str, str, MetricSeries, Aggregation]] = []
     notes: dict[str, list[str]] = {key: [] for key in ("utilization", "status", "apis", "latency")}
+    # Keep duplicate-name qualifiers stable across portfolio and individual scopes.
+    names = Counter(instance.name.casefold() for instance in snapshot.instances)
+    groups = Counter(
+        (instance.name.casefold(), instance.resource_id.split("/")[4].casefold())
+        for instance in snapshot.instances
+    )
     for instance in instances:
         parts = instance.resource_id.split("/")
-        prefix = f"{instance.name} ({parts[4]}, {parts[2]})"
+        identity = f"{instance.name} ({parts[4]}, {parts[2]})"
+        prefix = instance.name
+        if names[instance.name.casefold()] > 1:
+            qualifier = parts[4]
+            if groups[instance.name.casefold(), parts[4].casefold()] > 1:
+                qualifier += f", {parts[2]}"
+            prefix += f" ({qualifier})"
         utilization_names = (
             {"CpuPercent_Gateway", "MemoryPercent_Gateway"}
             if instance.sku and instance.sku.name.endswith("V2")
@@ -186,7 +200,7 @@ def telemetry_charts(
             dimension_keys = set(series.dimensions) - {"Location"}
             panel = None
             target = utilization
-            label = f"{prefix} / {series.name} / {series.location or 'service'}"
+            suffix = f"{series.name} / {series.location or 'service'}"
             fields: tuple[Aggregation, ...] = ("average", "maximum")
             expected_unit = "Percent"
             if series.name in utilization_names and not dimension_keys:
@@ -197,21 +211,31 @@ def telemetry_charts(
                     fields = ("average",)
             elif series.name == "Requests" and dimension_keys == {"GatewayResponseCodeCategory"}:
                 panel, target, fields, expected_unit = "status", categories, ("total",), "Count"
-                label = f"{prefix} / {series.dimensions['GatewayResponseCodeCategory']}"
+                suffix = series.dimensions["GatewayResponseCodeCategory"]
             elif series.name == "Requests" and dimension_keys == {"ApiId"}:
                 panel, target, fields, expected_unit = "apis", requests, ("total",), "Count"
-                label = f"{prefix} / {api_label(instance, series.dimensions['ApiId'])}"
+                suffix = api_label(instance, series.dimensions["ApiId"])
             elif series.name == "BackendDuration" and dimension_keys == {"ApiId"}:
                 panel, target, expected_unit = "latency", latency, "MilliSeconds"
-                label = f"{prefix} / {api_label(instance, series.dimensions['ApiId'])}"
+                suffix = api_label(instance, series.dimensions["ApiId"])
             if panel is None:
                 continue
+            label = f"{prefix} / {suffix}"
             found.add(panel)
             if series.status != "available" or series.unit != expected_unit:
                 status = series.status if series.status != "available" else "unexpected unit"
                 notes[panel].append(f"{label}: {status}; not a healthy zero.")
                 continue
-            target.extend((f"{label} / {field}", series, field) for field in fields)
+            for field in fields:
+                aggregation = {"average": "Avg", "maximum": "Max", "total": ""}[field]
+                target.append(
+                    (
+                        f"{label} / {aggregation}" if aggregation else label,
+                        f"{identity} / {suffix} / {field}",
+                        series,
+                        field,
+                    )
+                )
         for key in notes:
             if key not in found:
                 notes[key].append(f"{prefix}: not collected in this snapshot.")

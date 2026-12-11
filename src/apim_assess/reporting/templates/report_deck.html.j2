@@ -340,7 +340,7 @@ svg text { fill: var(--cp-text); font-size: 15px; }
     <h2>{{ "%g" | format(telemetry_days) }}-Day Telemetry &amp; Trends</h2>
     <p class="small muted">Requested telemetry window (UTC): {{ snapshot.telemetry_start.isoformat() }} to {{ snapshot.telemetry_end.isoformat() }}.
       Daily UTC rollups of observed hourly samples. Missing samples are not zero; partial-day totals are incomplete.
-      Portfolio views overlay individual instances, never add overlapping splits. Use the legend buttons to toggle lines; exact values and coverage are in each data table.</p>
+      Portfolio views overlay individual instances, never add overlapping splits. Use the legend buttons to toggle lines; hover over a label for resource group and subscription details. Exact values and coverage are in each data table.</p>
     <div class="grid g2">
     {% for chart in telemetry_charts(scope.instances, snapshot, rule_settings.thresholds) %}
       {% set chart_id = "trend-" ~ s ~ "-" ~ chart.key %}
@@ -363,23 +363,23 @@ svg text { fill: var(--cp-text); font-size: 15px; }
           {% endfor %}
           {% for line in chart.lines %}
           <g id="{{ chart_id }}-line-{{ loop.index0 }}" class="trend-line trend-color-{{ line.color }}">
-            <title>{{ line.label }}</title>
+            <title>{{ line.tooltip }}</title>
             {% for segment in line.segments %}<polyline points="{{ segment }}" stroke-dasharray="{{ line.dash }}"></polyline>{% endfor %}
             {% for point in line.points if point.value is not none %}
-            <circle cx="{{ point.x }}" cy="{{ point.y }}" r="3"><title>{{ line.label }} / {{ point.day }}: {{ "%.2f" | format(point.value) }} {{ chart.unit }} / {{ point.hours }} of {{ point.expected }} hourly samples</title></circle>
+            <circle cx="{{ point.x }}" cy="{{ point.y }}" r="3"><title>{{ line.tooltip }} / {{ point.day }}: {{ "%.2f" | format(point.value) }} {{ chart.unit }} / {{ point.hours }} of {{ point.expected }} hourly samples</title></circle>
             {% endfor %}
           </g>
           {% endfor %}
         </svg>
         <div class="legend" aria-label="Toggle chart lines">
-          {% for line in chart.lines %}<button type="button" class="trend-color-{{ line.color }}" data-trend-toggle="{{ chart_id }}-line-{{ loop.index0 }}" aria-controls="{{ chart_id }}-line-{{ loop.index0 }}" aria-pressed="true"><span class="trend-key" aria-hidden="true"></span>{{ line.label }}</button>{% endfor %}
+          {% for line in chart.lines %}<button type="button" title="{{ line.tooltip }}" aria-label="{{ line.tooltip }}" class="trend-color-{{ line.color }}" data-trend-toggle="{{ chart_id }}-line-{{ loop.index0 }}" aria-controls="{{ chart_id }}-line-{{ loop.index0 }}" aria-pressed="true"><span class="trend-key" aria-hidden="true"></span>{{ line.label }}</button>{% endfor %}
         </div>
         <details><summary>Daily data &amp; hourly coverage</summary>
           <div class="table-wrap"><table>
             <caption>{{ chart.title }} / {{ scope.title }} / UTC. Missing values are not zero; averages are not request-weighted.</caption>
             <thead><tr><th scope="col">Series</th><th scope="col">UTC day</th><th scope="col">Value ({{ chart.unit }})</th><th scope="col">Hourly samples</th></tr></thead>
             <tbody>{% for line in chart.lines %}{% for point in line.points %}
-              <tr><th scope="row">{{ line.label }}</th><td>{{ point.day }}</td><td>{{ "%.2f" | format(point.value) if point.value is not none else "Not collected" }}</td><td>{{ point.hours }} / {{ point.expected }}{% if point.hours < point.expected %} (partial / gap){% endif %}</td></tr>
+              <tr><th scope="row">{{ line.tooltip }}</th><td>{{ point.day }}</td><td>{{ "%.2f" | format(point.value) if point.value is not none else "Not collected" }}</td><td>{{ point.hours }} / {{ point.expected }}{% if point.hours < point.expected %} (partial / gap){% endif %}</td></tr>
             {% endfor %}{% endfor %}</tbody>
           </table></div>
         </details>
