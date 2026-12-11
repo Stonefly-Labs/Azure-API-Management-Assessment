@@ -32,6 +32,27 @@ class FakeCredential:
         pass
 
 
+@pytest.fixture
+def arm_clock(monkeypatch):
+    class Clock:
+        now = 0.0
+
+        def monotonic(self):
+            return self.now
+
+        def time(self):
+            return datetime(2026, 1, 1, tzinfo=UTC).timestamp() + self.now
+
+        async def advance(self, delay):
+            self.now += delay
+
+    clock = Clock()
+    clock.sleep = AsyncMock(side_effect=clock.advance)
+    monkeypatch.setattr("apim_assess.collector.client.time", clock)
+    monkeypatch.setattr("apim_assess.collector.client.asyncio.sleep", clock.sleep)
+    return clock
+
+
 def service(identifier=ID, sku="Premium"):
     return {
         "id": identifier,
@@ -578,30 +599,230 @@ def test_reader_rejects_unsafe_urls_before_authentication(url):
     assert credential.calls == 0
 
 
-def test_retries_are_bounded_and_do_not_expose_failures():
+def test_retries_are_bounded_and_do_not_expose_failures(arm_clock):
     calls = []
 
     def handler(request):
-        calls.append(request)
+        calls.append(arm_clock.now)
         return httpx.Response(429, headers={"Retry-After": "1000"}, text=SECRET)
 
     async def run():
         async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
             reader = ArmReader(FakeCredential(), client)
-            with pytest.raises(AzureReadError, match="HTTP_429"):
+            with pytest.raises(AzureReadError, match="^HTTP_429$"):
                 await reader.get(ID)
 
-    with patch("apim_assess.collector.client.asyncio.sleep", new_callable=AsyncMock) as sleep:
-        asyncio.run(run())
-    assert len(calls) == 3
-    assert all(call.args[0] <= 5 for call in sleep.call_args_list)
+    asyncio.run(run())
+    assert calls == [0, 1000, 2000]
+    assert [call.args[0] for call in arm_clock.sleep.await_args_list] == [1000, 1000]
 
 
-def test_arm_reader_paces_concurrent_requests():
+@pytest.mark.parametrize("status", [429, 503])
+@pytest.mark.parametrize(
+    ("retry_after", "delay"),
+    [
+        (" 30 ", 30),
+        ("Thu, 01 Jan 2026 00:00:30 GMT", 30),
+        ("Thu Jan  1 00:00:30 2026", 30),
+        ("Wed, 31 Dec 2025 23:59:30 GMT", 0),
+        ("0", 0),
+        (None, 1),
+        ("not-a-date", 1),
+        ("-1", 1),
+        ("1.5", 1),
+    ],
+)
+def test_arm_retry_after_seconds_dates_and_fallback(arm_clock, status, retry_after, delay):
     calls = []
 
     def handler(request):
-        calls.append(request)
+        calls.append(arm_clock.now)
+        if len(calls) == 1:
+            headers = {} if retry_after is None else {"Retry-After": retry_after}
+            return httpx.Response(status, headers=headers)
+        return httpx.Response(200, json={"ok": True})
+
+    async def run():
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+            return await ArmReader(FakeCredential(), client).get(ID)
+
+    assert asyncio.run(run()) == {"ok": True}
+    assert calls == [0, delay]
+
+
+def test_missing_retry_after_uses_exponential_backoff(arm_clock):
+    calls = []
+
+    def handler(request):
+        calls.append(arm_clock.now)
+        return httpx.Response(429) if len(calls) < 3 else httpx.Response(200, json={})
+
+    async def run():
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+            await ArmReader(FakeCredential(), client).get(ID)
+
+    asyncio.run(run())
+    assert calls == [0, 1, 3]
+
+
+def test_long_backoff_refreshes_expired_access_token(arm_clock):
+    authorizations = []
+
+    def handler(request):
+        authorizations.append(request.headers["authorization"])
+        if len(authorizations) == 1:
+            return httpx.Response(429, headers={"Retry-After": "300"})
+        return httpx.Response(200, json={})
+
+    async def run():
+        credential = AsyncMock()
+        credential.get_token.side_effect = [
+            AccessToken("first-test-token", int(arm_clock.time()) + 200),
+            AccessToken("second-test-token", int(arm_clock.time()) + 1000),
+        ]
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+            await ArmReader(credential, client).get(ID)
+        assert credential.get_token.await_count == 2
+
+    asyncio.run(run())
+    assert authorizations == ["Bearer first-test-token", "Bearer second-test-token"]
+
+
+@pytest.mark.parametrize("min_interval", [0, 0.5])
+def test_arm_backoff_delays_other_requests_even_without_pacing(arm_clock, min_interval):
+    calls = []
+
+    def handler(request):
+        calls.append(arm_clock.now)
+        if len(calls) == 1:
+            return httpx.Response(429, headers={"Retry-After": "30"})
+        return httpx.Response(200, json={})
+
+    async def run():
+        retry_sleeping = asyncio.Event()
+        both_sleeping = asyncio.Event()
+        release = asyncio.Event()
+
+        async def sleep(delay):
+            if arm_clock.now < 30:
+                assert delay == 30
+                if retry_sleeping.is_set():
+                    both_sleeping.set()
+                retry_sleeping.set()
+                await release.wait()
+            else:
+                await arm_clock.advance(delay)
+
+        arm_clock.sleep.side_effect = sleep
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+            reader = ArmReader(FakeCredential(), client, min_interval=min_interval)
+            retrying = asyncio.create_task(reader.get(ID))
+            await asyncio.wait_for(retry_sleeping.wait(), timeout=2)
+            other = asyncio.create_task(reader.get(ID + "/other"))
+            await asyncio.wait_for(both_sleeping.wait(), timeout=2)
+            assert calls == [0]
+            arm_clock.now = 30
+            release.set()
+            await asyncio.wait_for(asyncio.gather(retrying, other), timeout=2)
+
+    asyncio.run(run())
+    assert len(calls) == 3 and all(instant >= 30 for instant in calls[1:])
+
+
+def test_waiting_paced_request_rechecks_new_server_backoff(arm_clock):
+    calls = []
+
+    async def run():
+        first_sent = asyncio.Event()
+        respond = asyncio.Event()
+        queued_sleeping = asyncio.Event()
+        retry_sleeping = asyncio.Event()
+        wake_queued = asyncio.Event()
+        rechecked = asyncio.Event()
+        release_backoff = asyncio.Event()
+
+        async def handler(request):
+            calls.append(arm_clock.now)
+            if len(calls) == 1:
+                first_sent.set()
+                await respond.wait()
+                return httpx.Response(429, headers={"Retry-After": "30"})
+            return httpx.Response(200, json={})
+
+        async def sleep(delay):
+            if not queued_sleeping.is_set():
+                assert delay == 1
+                queued_sleeping.set()
+                await wake_queued.wait()
+            elif arm_clock.now == 0:
+                assert delay == 30
+                retry_sleeping.set()
+                await release_backoff.wait()
+            elif arm_clock.now == 1:
+                assert delay == 29
+                rechecked.set()
+                await release_backoff.wait()
+            else:
+                await arm_clock.advance(delay)
+
+        arm_clock.sleep.side_effect = sleep
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+            reader = ArmReader(FakeCredential(), client, min_interval=1)
+            first = asyncio.create_task(reader.get(ID))
+            await asyncio.wait_for(first_sent.wait(), timeout=2)
+            queued = asyncio.create_task(reader.get(ID + "/queued"))
+            await asyncio.wait_for(queued_sleeping.wait(), timeout=2)
+            respond.set()
+            await asyncio.wait_for(retry_sleeping.wait(), timeout=2)
+            arm_clock.now = 1
+            wake_queued.set()
+            await asyncio.wait_for(rechecked.wait(), timeout=2)
+            assert calls == [0]
+            arm_clock.now = 30
+            release_backoff.set()
+            await asyncio.wait_for(asyncio.gather(first, queued), timeout=2)
+
+    asyncio.run(run())
+    assert len(calls) == 3 and all(instant >= 30 for instant in calls[1:])
+
+
+def test_cancellation_interrupts_long_backoff_without_leaking_request_slot(arm_clock):
+    calls = []
+
+    def handler(request):
+        calls.append(arm_clock.now)
+        if len(calls) == 1:
+            return httpx.Response(429, headers={"Retry-After": "30"})
+        return httpx.Response(200, json={})
+
+    async def run():
+        sleeping = asyncio.Event()
+
+        async def sleep(delay):
+            assert delay == 30
+            sleeping.set()
+            await asyncio.Event().wait()
+
+        arm_clock.sleep.side_effect = sleep
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+            reader = ArmReader(FakeCredential(), client, max_concurrency=1)
+            task = asyncio.create_task(reader.get(ID))
+            await asyncio.wait_for(sleeping.wait(), timeout=2)
+            task.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await asyncio.wait_for(task, timeout=2)
+            arm_clock.sleep.side_effect = arm_clock.advance
+            await asyncio.wait_for(reader.get(ID), timeout=2)
+
+    asyncio.run(run())
+    assert calls == [0, 30]
+
+
+def test_arm_reader_paces_concurrent_requests(arm_clock):
+    calls = []
+
+    def handler(request):
+        calls.append(arm_clock.now)
         return httpx.Response(200, json={"ok": True})
 
     async def run():
@@ -609,11 +830,8 @@ def test_arm_reader_paces_concurrent_requests():
             reader = ArmReader(FakeCredential(), client, max_concurrency=2, min_interval=0.08)
             await asyncio.gather(*(reader.get(ID) for _ in range(4)))
 
-    with patch("apim_assess.collector.client.asyncio.sleep", new_callable=AsyncMock) as sleep:
-        asyncio.run(run())
-    assert len(calls) == 4
-    assert len(sleep.call_args_list) >= 3
-    assert all(0 < call.args[0] <= 5 for call in sleep.call_args_list)
+    asyncio.run(run())
+    assert calls == pytest.approx([0, 0.08, 0.16, 0.24])
 
 
 def test_default_https_port_in_same_origin_pagination_is_supported():
