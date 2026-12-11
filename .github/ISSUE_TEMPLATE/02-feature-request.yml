@@ -1,0 +1,51 @@
+name: Feature request
+description: Propose a capability or workflow improvement for apim-assess.
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        For new assessment rules or changes to findings, use **Assessment rule feedback** instead.
+        Keep examples fictional. Do not include customer data, live assessment artifacts, credentials, or identifying resource details.
+        Requests should preserve read-only Azure access and offline analysis/reporting.
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem or use case
+      description: Who needs this, what are they trying to accomplish, and what gets in the way today?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed improvement
+      description: Describe the desired behavior and where it belongs (collection, analysis, reporting, CLI, MCP, or packaging).
+    validations:
+      required: true
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: What would success look like?
+      description: Give concrete examples or acceptance criteria that would demonstrate the problem is solved.
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives or current workaround
+      description: What have you tried, and why is it insufficient?
+  - type: textarea
+    id: context
+    attributes:
+      label: Constraints and references
+      description: Include relevant SKU/protocol constraints, compatibility needs, or links to Microsoft documentation. Note any new Azure read permissions or data collection the proposal may require.
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Before submitting
+      options:
+        - label: I searched existing issues for similar requests.
+          required: true
+        - label: My examples contain no secrets, customer data, or identifying environment details.
+          required: true

@@ -1,0 +1,82 @@
+name: Assessment rule feedback
+description: Report false positives, missed findings, applicability issues, or propose a new rule.
+title: "[Rule]: "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Use this form for assessment correctness and rule coverage, not CLI crashes.
+        Issues are public. Do not upload live snapshots, findings, HTML reports, raw policies, or credentials.
+        Use a minimal synthetic example; manually review any redacted excerpts before posting.
+        A security finding about an assessed APIM configuration is not the same as a vulnerability in apim-assess.
+        Report undisclosed vulnerabilities in the tool [privately](https://github.com/Stonefly-Labs/Azure-API-Management-Assessment/security/advisories/new).
+  - type: dropdown
+    id: feedback
+    attributes:
+      label: Feedback type
+      options:
+        - False positive (reported issue should not be a finding)
+        - False negative (an issue was missed or incorrectly passed)
+        - Applicability / severity / scoring
+        - Missing or unavailable evidence / coverage
+        - Incorrect remediation or Microsoft reference
+        - New rule proposal
+        - Other / not sure
+    validations:
+      required: true
+  - type: input
+    id: rule
+    attributes:
+      label: Rule ID or proposed rule topic
+      placeholder: "APIM-SEC-019, or a short topic for a new rule"
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: apim-assess version or commit
+      description: For a new rule proposal with no reproduction, enter "Proposal".
+    validations:
+      required: true
+  - type: textarea
+    id: context
+    attributes:
+      label: Applicability and collection context
+      description: Include SKU/tier, gateway type, protocol, environment profile, policy scope/inheritance, and relevant enabled collectors. Note collection_warnings, unavailable signals, waivers, or threshold overrides; omit identifying resource details.
+    validations:
+      required: true
+  - type: textarea
+    id: observed
+    attributes:
+      label: Observed finding or coverage gap
+      description: Describe the current status, severity, evidence, and score impact as applicable. For new rules, explain the unassessed risk.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected assessment and rationale
+      description: Explain the expected outcome and why. Distinguish confirmed absence of a control from evidence that could not be collected.
+    validations:
+      required: true
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Minimal synthetic reproduction
+      description: Share fictional configuration or policy XML and the command/options needed to reproduce. For a new rule, describe the evidence needed and example passing/failing configurations.
+    validations:
+      required: true
+  - type: textarea
+    id: references
+    attributes:
+      label: Microsoft documentation and control mappings
+      description: If known, link authoritative Microsoft documentation and relevant WAF pillar or MCSB control. Explain any SKU/API-version or policy-scope limitations; references are especially helpful for new rules or changed guidance.
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Before submitting
+      options:
+        - label: I searched existing issues for this rule or coverage gap.
+          required: true
+        - label: I reviewed all text and attachments and removed secrets, customer data, and identifying environment details.
+          required: true

@@ -1,0 +1,81 @@
+name: Bug report
+description: Report a crash, incorrect CLI behavior, collection problem, or report defect.
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        For incorrect findings or missing assessment coverage, use **Assessment rule feedback** instead.
+        Issues are public. Do not upload live snapshots, findings, HTML reports, raw policies, credentials, or customer data.
+        Share only minimal synthetic examples or manually reviewed, redacted excerpts.
+        Report undisclosed vulnerabilities through [private vulnerability reporting](https://github.com/Stonefly-Labs/Azure-API-Management-Assessment/security/advisories/new), not this form.
+  - type: input
+    id: version
+    attributes:
+      label: apim-assess version or commit
+      description: Include the release version, source commit, or container tag/digest.
+      placeholder: "1.0.1, commit SHA, or image tag/digest"
+    validations:
+      required: true
+  - type: textarea
+    id: environment
+    attributes:
+      label: Execution environment
+      description: Include OS, Python version (if applicable), install method, and shell/browser or MCP client when relevant. Do not include account identifiers.
+      placeholder: "Windows, Python 3.13, installed from source, PowerShell"
+    validations:
+      required: true
+  - type: dropdown
+    id: stage
+    attributes:
+      label: Affected command or interface
+      options:
+        - collect
+        - analyze
+        - report / HTML readout
+        - assess
+        - demo
+        - MCP server
+        - Installation / container
+        - Other / not sure
+    validations:
+      required: true
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Steps to reproduce
+      description: Include the smallest command or MCP tool sequence, relevant options, and synthetic input needed to reproduce. Replace resource IDs, hostnames, and paths that identify your organization.
+      placeholder: |
+        1. Run ...
+        2. Open ...
+        3. Observe ...
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behavior
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual behavior and error output
+      description: Include the error, exit code, or a redacted screenshot. Manually review tracebacks and screenshots for sensitive data before posting.
+    validations:
+      required: true
+  - type: textarea
+    id: context
+    attributes:
+      label: Additional context
+      description: If relevant, include APIM SKU/gateway type, prod/non-prod profile, enabled optional collectors, collection_warnings, artifact schema version, and whether offline reproduction works. Note the last working version for regressions.
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Before submitting
+      options:
+        - label: I searched existing issues for this problem.
+          required: true
+        - label: I reviewed all text and attachments and removed secrets, customer data, and identifying environment details.
+          required: true

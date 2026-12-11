@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Report a security vulnerability privately
+    url: https://github.com/Stonefly-Labs/Azure-API-Management-Assessment/security/advisories/new
+    about: Use private vulnerability reporting for vulnerabilities in apim-assess. Do not disclose them in public issues.
+  - name: Read the documentation
+    url: https://github.com/Stonefly-Labs/Azure-API-Management-Assessment/blob/main/README.md
+    about: Start here for installation, CLI usage, examples, and links to detailed guides.

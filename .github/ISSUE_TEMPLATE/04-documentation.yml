@@ -1,0 +1,49 @@
+name: Documentation or usage question
+description: Flag unclear or outdated documentation, broken examples, or a usage question.
+title: "[Docs]: "
+labels: ["documentation"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Help us make setup, assessment interpretation, and examples easier to follow.
+        Keep examples fictional and omit secrets, customer data, live assessment artifacts, and identifying resource details.
+  - type: dropdown
+    id: kind
+    attributes:
+      label: Request type
+      options:
+        - Incorrect or outdated documentation
+        - Missing explanation or example
+        - Broken link or command example
+        - Usage question
+    validations:
+      required: true
+  - type: textarea
+    id: location
+    attributes:
+      label: Relevant documentation or command
+      description: Link the page/section, or name the command or MCP tool. Include the apim-assess version or commit if relevant.
+    validations:
+      required: true
+  - type: textarea
+    id: details
+    attributes:
+      label: What is unclear or incorrect?
+      description: Explain what you tried, what you expected, and the question or documentation problem.
+    validations:
+      required: true
+  - type: textarea
+    id: suggestion
+    attributes:
+      label: Suggested clarification
+      description: If you have one, suggest wording, a corrected link, or an example that would help.
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Before submitting
+      options:
+        - label: I searched existing issues and the README/docs for an answer.
+          required: true
+        - label: My text and attachments contain no secrets, customer data, or identifying environment details.
+          required: true
