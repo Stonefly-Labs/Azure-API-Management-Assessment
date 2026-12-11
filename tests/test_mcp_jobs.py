@@ -82,7 +82,10 @@ def test_shutdown_kills_owned_worker_descendants(tmp_path):
         assert jobs.get("owned").state == "cancelled"
         assert process.returncode is not None
         try:
-            assert psutil.Process(child_pid).status() == psutil.STATUS_ZOMBIE
+            assert psutil.Process(child_pid).status() in {
+                psutil.STATUS_DEAD,
+                psutil.STATUS_ZOMBIE,
+            }
         except psutil.NoSuchProcess:
             pass
 
