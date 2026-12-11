@@ -4,6 +4,8 @@ import asyncio
 import re
 import time
 from collections.abc import AsyncIterator
+from datetime import UTC
+from email.utils import parsedate_to_datetime
 from urllib.parse import parse_qsl, quote, urlsplit
 from uuid import UUID
 
@@ -18,6 +20,19 @@ LOGS = "https://api.loganalytics.azure.com"
 
 class AzureReadError(Exception):
     """A safe, stable error code; never contains response bodies or tokens."""
+
+
+def _retry_delay(value: str, attempt: int) -> float:
+    value = value.strip()
+    if re.fullmatch(r"[0-9]+", value):
+        return float(value)
+    try:
+        deadline = parsedate_to_datetime(value)
+        if deadline.tzinfo is None:
+            deadline = deadline.replace(tzinfo=UTC)
+        return max(0.0, deadline.timestamp() - time.time())
+    except (TypeError, ValueError, OverflowError):
+        return float(2**attempt)
 
 
 def linked_resource(value: str, resource_type: str) -> str:
@@ -52,18 +67,17 @@ class ArmReader:
         self._next_request_at = 0.0
 
     async def _wait_for_slot(self) -> None:
-        if self.min_interval <= 0:
-            return
-        async with self._pace_lock:
-            now = time.monotonic()
-            wait = self._next_request_at - now
-            self._next_request_at = max(now, self._next_request_at) + self.min_interval
-        if wait > 0:
-            await asyncio.sleep(min(wait, 5.0))
+        while True:
+            async with self._pace_lock:
+                now = time.monotonic()
+                wait = self._next_request_at - now
+                if wait <= 0:
+                    self._next_request_at = now + self.min_interval
+                    return
+            # Another response can extend shared backoff while this request sleeps.
+            await asyncio.sleep(wait)
 
     async def _record_backoff(self, delay: float) -> None:
-        if self.min_interval <= 0:
-            return
         async with self._pace_lock:
             self._next_request_at = max(self._next_request_at, time.monotonic() + delay)
 
@@ -101,10 +115,11 @@ class ArmReader:
         ):
             raise AzureReadError("UNSAFE_URL")
         try:
-            token = await self._access_token()
             for attempt in range(3):
+                delay = None
                 async with self._request_semaphore:
                     await self._wait_for_slot()
+                    token = await self._access_token()
                     response = await self.client.request(
                         method,
                         url,
@@ -113,10 +128,10 @@ class ArmReader:
                         follow_redirects=False,
                         json=json_body,
                     )
-                if response.status_code in {429, 500, 502, 503, 504} and attempt < 2:
-                    retry = response.headers.get("Retry-After", "")
-                    delay = min(int(retry), 5) if retry.isdigit() else 2**attempt
-                    await self._record_backoff(delay)
+                    if response.status_code in {429, 500, 502, 503, 504}:
+                        delay = _retry_delay(response.headers.get("Retry-After", ""), attempt)
+                        await self._record_backoff(delay)
+                if delay is not None and attempt < 2:
                     await asyncio.sleep(delay)
                     continue
                 if response.status_code != 200:

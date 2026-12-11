@@ -223,14 +223,15 @@ Pass that file to either live mode:
 
 The collector already paces requests and makes **up to three attempts per ARM
 request** for HTTP 429 or transient server errors. Before retrying, it uses
-numeric `Retry-After` seconds, **capped at 5 seconds**. Missing or non-numeric
-values (including HTTP dates) fall back to 1-second then 2-second exponential
-backoff. Longer server-requested waits are **not honored in full**, so retries
-are not a guarantee against throttling. If `snapshot.json` contains `HTTP_429`
-collection warnings, increase the pacing interval, lower concurrency, or split
-targets into smaller runs. Avoid overlapping collection runs: these controls
-are per run, not shared across processes, and other Azure tooling can consume
-the same limits.
+the **full `Retry-After` delay**, either numeric seconds or the remaining time
+until an HTTP date. Missing or invalid values fall back to 1-second then 2-second
+exponential backoff. Backoff is shared across ARM requests in the same run,
+even when request pacing is disabled; already in-flight requests can complete.
+Retries remain bounded and are not a guarantee against throttling.
+If `snapshot.json` contains `HTTP_429` collection warnings, increase the pacing
+interval, lower concurrency, or split targets into smaller runs. Avoid
+overlapping collection runs: these controls are per run, not shared across
+processes, and other Azure tooling can consume the same limits.
 Uncollected evidence can leave findings **unknown**, not healthy.
 
 💡 **Reuse saved artifacts whenever possible.** `analyze` and `report` make no
