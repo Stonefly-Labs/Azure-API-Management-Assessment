@@ -1,6 +1,6 @@
 ---
 name: cut-release
-description: Publish a versioned GitHub release of an apim-assess phase already merged into main using gh. Use only when the user explicitly asks to cut or publish a release and supplies a version such as v0.0.1-alpha, v0.1.0-rc, or v1.0.0; optionally accept --pr followed by the merged phase PR number.
+description: Publish a versioned GitHub release of apim-assess from merged main history using gh, including iteration and maintenance releases. Use only when the user explicitly asks to cut or publish a release and supplies a version such as v0.0.1-alpha, v0.1.0-rc, or v1.0.0; optionally accept --pr followed by a merged PR number.
 ---
 
 # Cut a post-merge GitHub release
@@ -41,7 +41,7 @@ A prerelease component sets GitHub's prerelease flag regardless of its name
 does not: `v1.0.0+build-1` is stable. A `v0.x.y` version without a prerelease
 component is also a normal GitHub release.
 
-## Resolve the merged phase
+## Resolve the merged release target
 
 1. Read the repository instructions, `docs\project-plan.md`, and the local
    `gh release create --help`. Inspect `git status --short` and the current
@@ -52,27 +52,31 @@ component is also a normal GitHub release.
 3. If `--pr` was supplied, require a positive integer and inspect that PR
    with `gh pr view <number> --repo <repo>` and JSON fields `number`, `title`,
    `state`, `mergedAt`, `baseRefName`, `headRefName`, and `mergeCommit`.
-4. Without `--pr`, first inspect the PR associated with the current phase
-   branch. If it is not an unambiguous merged phase PR, resolve remote
-   `main` and inspect the PRs associated with its tip using the GitHub API.
-   Select only a merged phase PR whose `mergeCommit.oid` equals that tip.
-   Do not guess from the most recently updated PR, an unmerged feature
-   branch, a chore PR, or an arbitrary older phase. If no single phase can
-   be identified, stop and request an explicit `--pr <number>`.
+4. Without `--pr`, resolve remote `main` through the GitHub API and pin its
+   full tip SHA. Inspect the PRs associated with that exact commit and
+   select a single merged PR whose `mergeCommit.oid` equals the tip.
+   Iteration, bugfix, documentation, and chore PRs are all valid release
+   targets; a maintenance release does not require a new iteration.
+   The current local branch must not override this default, especially
+   when the user explicitly asks to release latest `main`.
+   Do not guess from the most recently updated PR, an unmerged branch,
+   or an arbitrary older PR. If no single merged PR can be identified,
+   stop and request an explicit `--pr <number>`.
 5. Require `state == MERGED`, a nonempty `mergedAt`, `baseRefName == main`,
-   and a full `mergeCommit.oid` matching the intended iteration in the
-   project plan. Set `$TargetSha` to that merge commit, never local `HEAD`,
-   a PR head SHA, or the moving string `main`.
+   and a full `mergeCommit.oid`. If the user names an iteration, also verify
+   that the PR matches that iteration in the project plan. Set `$TargetSha`
+   to the merge commit, never local `HEAD`, a PR head SHA, or the moving
+   string `main`.
 6. Resolve remote `main` through the GitHub API. Compare
    `<target-sha>...<main-sha>`; require `identical` or `ahead`, meaning the
    target is on main's history. A later main tip must not silently change
    the release target. This also handles squash and rebase merges.
-7. Inspect the phase PR's verification record and required checks, plus any
+7. Inspect the selected PR's verification record and required checks, plus any
    configured release checks for the exact target. Stop on failed or pending
    required checks. If no CI is configured, state that fact rather than
    claiming checks passed. Do not invent application tests or build assets.
 
-An unmerged phase is a blocker. Never merge its PR, bypass the human gate,
+An unmerged PR is a blocker. Never merge its PR, bypass the human gate,
 bump source versions, or start another iteration as part of releasing.
 
 ## Check for an existing tag or release
@@ -96,7 +100,7 @@ bump source versions, or start another iteration as part of releasing.
 ## Publish and verify
 
 The invocation is the user's request to publish this version, not merely
-prepare a draft. State the resolved repository, version, phase PR, target
+prepare a draft. State the resolved repository, version, selected PR, target
 SHA, and prerelease status before executing the write. Do not publish a
 release when the user is only asking to create or edit this skill.
 
@@ -138,7 +142,7 @@ tag and title match `$Version`, the release is published, and the prerelease
 flag matches `$IsPrerelease`. Report partial failures explicitly; do not
 delete a tag or release as automatic cleanup.
 
-Return the release URL, version, phase PR, target SHA, and release type.
+Return the release URL, version, selected PR, target SHA, and release type.
 Stop without merging any PR or advancing the implementation phase.
 
 ## Separately requested MCP assets
