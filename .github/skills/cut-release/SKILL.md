@@ -79,6 +79,21 @@ component is also a normal GitHub release.
 An unmerged PR is a blocker. Never merge its PR, bypass the human gate,
 bump source versions, or start another iteration as part of releasing.
 
+## Check package version before tagging
+
+Before creating any tag or source release, read `pyproject.toml` from the
+pinned `$TargetSha`, not the local worktree, and parse `[project].version`
+with `tomllib`. Require it to equal `$Version` without the leading `v`,
+as required by `.github\workflows\publish-mcp.yml`.
+
+Apply this check even for source-only releases: publishing a source tag
+with stale package metadata prevents later wheel/container publication.
+On mismatch, stop before creating the tag or release and report both
+versions. Prepare any requested version bump as a separate maintenance
+PR requiring human merge, then resolve and verify the merged target again.
+Never repair the mismatch by moving an existing tag or changing metadata
+only in the publication job.
+
 ## Check for an existing tag or release
 
 1. Inspect the exact remote tag and release for `$Version`. For API lookups,
