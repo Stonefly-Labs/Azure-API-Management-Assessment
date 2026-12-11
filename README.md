@@ -183,6 +183,57 @@ rules:
 
 For detailed semantics, see [docs/assessment-reference.md](docs/assessment-reference.md).
 
+### 🐢 ARM request volume and throttling
+
+**Read-only does not mean one request.** During `collect` or `assess`, the tool
+makes many Azure Resource Manager (ARM) management-plane requests: service
+metadata, API/product/workspace inventories, operations, policies and fragments,
+metrics, and enabled networking, governance, or upstream checks. Larger estates,
+more APIs/operations, pagination, and retries all increase request volume. This
+is configuration discovery, not a load test of your published APIs.
+
+[ARM and individual resource providers apply throttling limits](https://learn.microsoft.com/en-us/azure/azure-resource-manager/management/request-limits-and-throttling);
+read requests can receive **HTTP 429 (Too Many Requests)** too. The top-level
+`collection` settings control request pressure:
+
+| Setting | Default | Allowed | What it controls |
+|---|---|---|---|
+| `max_concurrency` | `6` | `1-32` | Shared cap on in-flight ARM requests within one collection run |
+| `min_request_interval_ms` | `80` | `0-5000` | Request pacing in milliseconds; increase to slow collection (`0` disables pacing) |
+| `instance_concurrency` | `2` | `1-16` | APIM instances collected in parallel |
+| `subresource_concurrency` | `4` | `1-16` | Subresource/policy workers per APIM instance |
+
+For a **slower, lower-pressure starting point**, add this block to your
+`assessment.yaml`, keeping your existing targets and other settings:
+
+```yaml
+collection:
+  max_concurrency: 2
+  min_request_interval_ms: 500
+  instance_concurrency: 1
+  subresource_concurrency: 1
+```
+
+Pass that file to either live mode:
+
+```powershell
+.\.venv\Scripts\apim-assess collect --config assessment.yaml --output output\snapshot.json
+.\.venv\Scripts\apim-assess assess --config assessment.yaml --output-dir output
+```
+
+The collector already paces requests and makes **up to three attempts per ARM
+request** for HTTP 429 or transient server errors; retries are bounded, not a
+guarantee against throttling. If `snapshot.json` contains `HTTP_429` collection
+warnings, increase the pacing interval, lower concurrency, or split targets into
+smaller runs. Avoid overlapping collection runs: these controls are per run,
+not shared across processes, and other Azure tooling can consume the same limits.
+Uncollected evidence can leave findings **unknown**, not healthy.
+
+💡 **Reuse saved artifacts whenever possible.** `analyze` and `report` make no
+ARM requests, so changing rule settings or rebuilding HTML does not require
+another live collection. Disabling optional modules can also reduce requests,
+but reduces assessment coverage.
+
 ## 🤖 MCP mode (Copilot/Claude)
 
 Run as a local stdio MCP server:
