@@ -1,4 +1,4 @@
-# apim-assess 🔍⚡
+# Azure API Management Assessment Tool 🔍⚡
 
 > **A read-only Azure API Management assessment toolkit** for security, reliability,
 > cost, operations, and performance reviews - with deterministic findings and an
