@@ -185,6 +185,7 @@ th { font-size: .75rem; color: var(--cp-text-muted); background: var(--cp-surfac
 svg { width: 100%; max-width: 600px; height: auto; }
 .node { fill: var(--cp-surface-soft); stroke: var(--cp-border-strong); }
 .edge { stroke: var(--cp-accent); stroke-width: 2; }
+.topology-uncertain { stroke-dasharray: 5 4; }
 svg text { fill: var(--cp-text); font-size: 15px; }
 .trend svg { max-width: none; }
 .trend svg text { font-size: 11px; }
@@ -420,11 +421,40 @@ svg text { fill: var(--cp-text); font-size: 15px; }
       {% for warning in warnings.rows if warning.resource_id == instance.resource_id %}<p class="notice small"><strong>{{ warning.module }} / {{ warning.code }}</strong>: {{ warning.message }}</p>{% endfor %}
       <details><summary>Topology, signal coverage &amp; telemetry</summary>
         <code>{{ instance.resource_id }}</code>
-        <svg viewBox="0 0 600 90" role="img" aria-label="Logical gateway topology, not verified reachability">
-          <rect class="node" x="4" y="12" width="160" height="64" rx="10"></rect><text x="20" y="49">Clients</text>
-          <line class="edge" x1="164" y1="44" x2="220" y2="44"></line>
-          <rect class="node" x="220" y="12" width="370" height="64" rx="10"></rect><text x="236" y="49">APIM / {{ instance.sku.name if instance.sku else "uncollected SKU" }}</text>
+        {% set matched_probes = ([("Front Door", instance.upstream.afd)] if instance.upstream and instance.upstream.afd.routes else []) + ([("Application Gateway", instance.upstream.appgw)] if instance.upstream and instance.upstream.appgw.routes else []) %}
+        {% set upstream_complete = instance.upstream and instance.upstream.afd.status == "complete" and instance.upstream.appgw.status == "complete" %}
+        {% set topology_center = 96 if matched_probes | length == 2 else 48 %}
+        <svg class="topology" viewBox="0 0 600 {{ topology_center * 2 }}" role="img" aria-label="Collected upstream configuration, not verified reachability">
+          <title>{{ instance.name }} / upstream configuration</title>
+          <desc>Matched providers are separate observed routes to APIM, not a verified chain. Direct client access and WAF protection are not established by this diagram. Dashed links indicate that no upstream route was established.</desc>
+          <rect class="node" x="4" y="{{ topology_center - 32 }}" width="90" height="64" rx="10"></rect><text x="16" y="{{ topology_center + 5 }}">Clients</text>
+          {% for provider, probe in matched_probes %}
+          {% set route_center = 48 + loop.index0 * 96 %}
+          <g data-upstream-provider="{{ probe.routes[0].provider }}">
+            <line class="edge" x1="94" y1="{{ topology_center }}" x2="130" y2="{{ route_center }}"></line>
+            <rect class="node" x="130" y="{{ route_center - 36 }}" width="220" height="72" rx="10"></rect>
+            <text x="142" y="{{ route_center - 8 }}">{{ provider }}</text>
+            <text x="142" y="{{ route_center + 16 }}">{{ probe.routes | length }} matched route(s)</text>
+            <line class="edge" x1="350" y1="{{ route_center }}" x2="390" y2="{{ topology_center }}"></line>
+          </g>
+          {% else %}
+          <line class="edge topology-uncertain" x1="94" y1="48" x2="130" y2="48"></line>
+          <rect class="node topology-uncertain" x="130" y="12" width="220" height="72" rx="10"></rect>
+          <text x="142" y="43">{{ "No matched upstream" if upstream_complete else "Upstream not established" }}</text>
+          <text x="142" y="67">{{ "In collected scope" if upstream_complete else "See collection coverage" }}</text>
+          <line class="edge topology-uncertain" x1="350" y1="48" x2="390" y2="48"></line>
+          {% endfor %}
+          <rect class="node" x="390" y="{{ topology_center - 32 }}" width="200" height="64" rx="10"></rect>
+          <text x="402" y="{{ topology_center - 7 }}">APIM</text>
+          <text x="402" y="{{ topology_center + 17 }}">{{ instance.sku.name if instance.sku else "uncollected SKU" }}</text>
         </svg>
+        <p class="small muted">Observed configuration only; direct client access and WAF protection are not established by this diagram. Providers are shown separately, not as a verified chain.</p>
+        <p class="small">Upstream collection:
+          {% if instance.upstream %}{% for provider, probe in [("Front Door", instance.upstream.afd), ("Application Gateway", instance.upstream.appgw)] %}
+          {{ provider }}: {{ probe.status }} / {{ probe.routes | length }} matched route(s){% if not loop.last %}; {% endif %}
+          {% endfor %}{% else %}Not collected{% endif %}.
+          No matched route does not prove upstream absence.
+        </p>
         <p>Additional locations: {{ instance.additional_locations if instance.additional_locations is not none else "Not collected" }} / Private endpoint states: {{ instance.private_endpoint_statuses if instance.private_endpoint_statuses is not none else "Not collected" }}</p>
         <p>Networking: {{ instance.networking.status if instance.networking else "not collected" }} / Log Analytics: {{ instance.log_analytics.status if instance.log_analytics else "not collected" }}</p>
         {% if instance.networking %}

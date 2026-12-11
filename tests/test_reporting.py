@@ -1,4 +1,5 @@
 import os
+import re
 import shutil
 import subprocess
 from datetime import timedelta, timezone
@@ -15,6 +16,7 @@ from apim_assess.models.adjacent import LogAggregate, LogAnalytics, LogLatency, 
 from apim_assess.models.findings import Evidence, RuleSettings, Thresholds, Waiver
 from apim_assess.models.policy import PolicyCoverage
 from apim_assess.models.snapshot import MetricPoint, MetricSeries
+from apim_assess.models.upstream import Upstream, UpstreamProbe, UpstreamRoute
 from apim_assess.reporting.generator import (
     confidence,
     evidence_patterns,
@@ -105,6 +107,96 @@ def test_self_contained_multi_instance_deck(snapshot):
             ) in html
     assert "Not assessed; not a healthy score." in html
     assert "SYNTHETIC_PARTIAL_DATA" in html
+
+
+def topology_diagrams(html):
+    return [
+        ElementTree.fromstring(svg)
+        for svg in re.findall(r'<svg class="topology".*?</svg>', html, re.DOTALL)
+    ]
+
+
+@pytest.mark.parametrize("providers", [("appgw",), ("afd",), ("afd", "appgw")])
+@pytest.mark.parametrize("status", ["complete", "partial"])
+def test_topology_shows_matched_upstreams_as_separate_paths(full_snapshot, providers, status):
+    instance = full_snapshot.instances[0]
+    instance.upstream = Upstream.model_validate(
+        {
+            provider: {
+                "status": status,
+                "routes": [
+                    {"provider": provider, "reference": f"synthetic-route-{index}"}
+                    for index in range(2 if provider == "appgw" else 1)
+                ],
+            }
+            for provider in providers
+        }
+    )
+    html = render(full_snapshot, analyze(full_snapshot))
+    diagrams = topology_diagrams(html)
+    assert len(diagrams) == 2  # Portfolio and instance scopes.
+    for diagram in diagrams:
+        groups = diagram.findall("g")
+        assert [group.attrib["data-upstream-provider"] for group in groups] == list(providers)
+        for group, provider in zip(groups, providers, strict=True):
+            text = " ".join(group.itertext())
+            assert ("Application Gateway" if provider == "appgw" else "Front Door") in text
+            assert ("2 matched route(s)" if provider == "appgw" else "1 matched route(s)") in text
+            lines = group.findall("line")
+            assert len(lines) == 2
+            assert lines[0].attrib["x1"] == "94"  # Clients to provider.
+            assert lines[1].attrib["x2"] == "390"  # Provider to APIM, never provider to provider.
+        assert not diagram.findall("line")  # No fabricated direct Clients -> APIM edge.
+        assert "Upstream not established" not in "".join(diagram.itertext())
+    for provider in providers:
+        label = "Application Gateway" if provider == "appgw" else "Front Door"
+        assert f"{label}: {status} /" in html
+    assert "direct client access and WAF protection are not established" in html
+    assert "not as a verified chain" in html
+
+
+@pytest.mark.parametrize(
+    "status",
+    [None, "complete", "partial", "unavailable", "disabled", "unsupported", "not_applicable"],
+)
+def test_topology_without_matches_preserves_collection_uncertainty(full_snapshot, status):
+    instance = full_snapshot.instances[0]
+    instance.upstream = (
+        Upstream.model_validate({"afd": {"status": status}, "appgw": {"status": status}})
+        if status is not None
+        else None
+    )
+    html = render(full_snapshot, analyze(full_snapshot))
+    diagrams = topology_diagrams(html)
+    assert len(diagrams) == 2
+    for diagram in diagrams:
+        text = "".join(diagram.itertext())
+        assert (
+            "No matched upstream" if status == "complete" else "Upstream not established"
+        ) in text
+        assert not diagram.findall("g")
+        assert len(diagram.findall("rect")) == 3
+        assert all("topology-uncertain" in line.attrib["class"] for line in diagram.findall("line"))
+    if status is None:
+        assert "Not collected" in html
+    else:
+        assert f"Application Gateway: {status} / 0 matched route(s)" in html
+    assert "No matched route does not prove upstream absence." in html
+
+
+def test_topology_does_not_share_upstream_routes_between_instances(snapshot):
+    snapshot.instances[0].upstream = Upstream(
+        appgw=UpstreamProbe(
+            status="complete",
+            routes=[UpstreamRoute(provider="appgw", reference="synthetic-route")],
+        )
+    )
+    for instance in snapshot.instances[1:]:
+        instance.upstream = None
+    diagrams = topology_diagrams(render(snapshot, analyze(snapshot)))
+    assert len(diagrams) == len(snapshot.instances) * 2
+    for index, diagram in enumerate(diagrams):
+        assert bool(diagram.findall("g")) == (index in {0, len(snapshot.instances)})
 
 
 def test_pillar_ring_colors_match_score_thresholds(snapshot):
